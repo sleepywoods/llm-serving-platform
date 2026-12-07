@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(aws sts get-caller-identity)",
+      "Bash(terraform fmt *)",
+      "Bash(terraform validate)",
+      "Bash(terraform plan *)",
+      "Bash(kubectl get *)",
+      "Bash(kubectl describe *)",
+      "Bash(kubectl logs *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(terraform apply *)",
+      "Bash(terraform destroy *)",
+      "Bash(aws ec2 run-instances *)",
+      "Bash(aws ec2 terminate-instances *)",
+      "Bash(aws ec2 request-spot-instances *)",
+      "Bash(aws eks *)",
+      "Bash(aws iam *)",
+      "Bash(aws service-quotas *)",
+      "Bash(eksctl *)",
+      "Bash(kubectl apply *)",
+      "Bash(kubectl delete *)",
+      "Bash(helm install *)",
+      "Bash(helm upgrade *)",
+      "Bash(helm uninstall *)",
+      "Bash(pip install *)",
+      "Bash(python -m pip install *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/*.tfstate)",
+      "Read(**/*.tfstate.*)",
+      "Read(~/.aws/**)",
+      "Read(~/.cache/huggingface/token)",
+      "Bash(aws organizations *)",
+      "Bash(aws controltower *)",
+      "Bash(aws sso-admin *)"
+    ]
+  }
+}
