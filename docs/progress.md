@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 0. 환경 세팅 (0-4까지 완료, 다음: 0-5 나머지 패키지 설치)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 다음: 7-2 로컬 RTX 4060에서 HF generate() 측정 스크립트(모드 A))
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -56,6 +56,12 @@
 배운 점: 임베딩 모델의 학습 목표(대조 학습)가 검색 성능을 결정. pooling 방식은 모델과 한 세트. 검색은 관련 문서가 없어도 항상 k개를 반환. 임베딩 모델 교체 = 전체 재인덱싱
 막혔던 점: GPT2LMHeadModel로 중간 출력만 필요한데 logits(128×128×50257 ≈ 3.3GB)까지 계산해서 OOM → gpt.transformer(본체만) 사용. “Sticky error”는 커널 재시작 필요
 질문 + 문서 결합 실험 (질문 10개 × seed 3): 문서만 넣으면 질문 유사도 0.578 → 0.489로 의도 상실. 질문을 키워드로 Words 칸에 넣고 문서를 Summary에 넣으면 질문 유사도 0.563, 문서 유사도 0.642, 키워드 74%로 가장 균형이 좋음. 학습한 형식에 맞춰 넣는 것이 중요
+7-1 결과 (2026-12-07): CloudGPUFit 예측 12건(4모델 × 배치 1/8/32) 모두 generate_request_e2e 성공, graph_breaks 0. 결과표는 docs/validation.md, 원본은 docs/experiments/e1/pred_*.json
+조건 변경: seq_len 64 → 128 (검증 범위 input_length 128~512 안에 두어 E1 오차 원인을 구조 하나로 좁힘). 대상에 gpt2-medium(355M), gpt2-xl(1.5B), 대조군 Qwen2.5-1.5B(validated) 추가 (30M만으로는 GPU 성능이 좌우하는 영역을 검증할 수 없음)
+예측 요약: sft30m b1 L4 724ms가 1등, L40S 769ms보다 빠름 (스텝당 커널 0.8~1.6ms vs host 2.9~3.9ms, 오버헤드 지배). gpt2-xl b1은 L40S 2,997 < L4 3,958 < A10G 4,977 < T4 6,354ms
+배운 점: CloudGPUFit은 config.json만 받아 구조로 예측 (가중치 무관). eager에서는 1.5B도 host 시간이 커널 시간과 비슷해 인스턴스 CPU가 순위에 영향 (g5 host 11.1ms vs g6 7.6ms) → 대역폭만 보고 한 내 예상(A10G > L4)이 틀림
+7-2에서 확인할 것: 미검증 gpt2는 보정 배율이 b1 1.5~1.86, b32 0.94~1.43이라 배치를 늘렸는데 빨라지는 예측 3건(T4 sft30m b1 1,361 → b32 868ms 등). 검증된 Qwen2.5는 단조 증가, 보정 배율 0.95~1.19 → 보정 모델의 gpt2 외삽 오류 여부. P90은 진단값(Qwen T4 b1 P90이 median의 1.9배)이라 결론에 쓰지 않음
+막혔던 점: 요청 파일과 C:\dev\CloudGPUFit 클론이 실제로 없었음 → OneDrive 원본의 orchestrator/dev/requests에 생성. gpt2는 preset이 없어 model_config_preset을 비우고 HF에서 config를 받게 함. aws_region을 생략하면 기본값이 ap-northeast-2
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치

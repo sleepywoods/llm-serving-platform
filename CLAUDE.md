@@ -14,11 +14,12 @@
 ## 관련 경로 (Windows)
 - 미니 LLM 저장소: `C:\dev\mini-llm` (venv `.venv`, torch 2.14.1+cu130, RTX 4060 Laptop 8GB)
 - 무거운 데이터와 체크포인트: `D:\mini-llm-data` (외장 SSD, exFAT)
-- CloudGPUFit 클론: `C:\dev\CloudGPUFit` (orchestrator는 자체 `.venv`, CPU torch, transformers 4.45.1)
+- CloudGPUFit: 클론(`C:\dev\CloudGPUFit`)은 없음. 실제 사용 경로는 OneDrive의 `CloudGPU\CloudGPUFit` (실행은 `orchestrator\`에서, venv는 `CloudGPU\.venv`, CPU torch, transformers 4.45.1)
 - 졸업 프로젝트 원본 환경(OneDrive 경로의 CloudGPU\.venv)은 **절대 수정하지 않는다**. 패키지 설치도 하지 않는다.
 
 ## 현재 상태
-- 7-1(CloudGPUFit 예측) 진행 중: `dev/requests/gpt2_sft_b{1,8,32}.json`, us-east-1, fp16, generate 모드(seq_len 64, max_new_tokens 128)
+- 7-1(CloudGPUFit 예측) 진행 중: `orchestrator/dev/requests/{gpt2_sft,gpt2_medium,gpt2_xl,qwen25_1p5b}_b{1,8,32}.json` (4모델 × 3배치), 결과는 `docs/experiments/e1/pred_*.json`, us-east-1, fp16, generate 모드(seq_len 128, max_new_tokens 128), 인스턴스 g4dn/g5/g6/g6e .xlarge
+  - seq_len을 64 → 128로 변경: CloudGPUFit 검증 범위(input_length 128~512) 안에 두어 E1 오차 원인을 "미검증 구조(gpt2)" 하나로 좁히기 위함. 128+128-1=255 ≤ n_positions 256
 - AWS: 새 가입 방식(Builder ID 소유) 계정, us-east-1. 할당량은 G and VT 온디맨드 8 vCPU, 스팟 8 vCPU. 7-4 전에 G&VT 16, Standard 32로 증설 요청 예정.
 
 ## 합의된 작업 방식

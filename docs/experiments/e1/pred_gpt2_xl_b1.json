@@ -1,0 +1,858 @@
+{
+  "eager": {
+    "status": "succeeded",
+    "cache_key": "2a154f3badb8fb7f0821f83d72e772b7fa1a676a8c090f4f8061c20f6f60c723",
+    "engine_mode": "eager",
+    "vram": {
+      "status": "ok",
+      "required_vram_gb": 6.0
+    },
+    "candidates": [
+      {
+        "instance_type": "g4dn.xlarge",
+        "gpu_name": "NVIDIA T4",
+        "gpu_count": 1,
+        "gpu_vram_gb": 16,
+        "vcpu": 4,
+        "price_usd_per_hour": null,
+        "aws_region": "us-east-1",
+        "memory_requirement": null,
+        "profile_provenance": "measured"
+      },
+      {
+        "instance_type": "g5.xlarge",
+        "gpu_name": "NVIDIA A10G",
+        "gpu_count": 1,
+        "gpu_vram_gb": 24,
+        "vcpu": 4,
+        "price_usd_per_hour": null,
+        "aws_region": "us-east-1",
+        "memory_requirement": null,
+        "profile_provenance": "measured"
+      },
+      {
+        "instance_type": "g6.xlarge",
+        "gpu_name": "NVIDIA L4",
+        "gpu_count": 1,
+        "gpu_vram_gb": 24,
+        "vcpu": 4,
+        "price_usd_per_hour": null,
+        "aws_region": "us-east-1",
+        "memory_requirement": null,
+        "profile_provenance": "measured"
+      },
+      {
+        "instance_type": "g6e.xlarge",
+        "gpu_name": "NVIDIA L40S",
+        "gpu_count": 1,
+        "gpu_vram_gb": 48,
+        "vcpu": 4,
+        "price_usd_per_hour": null,
+        "aws_region": "us-east-1",
+        "memory_requirement": null,
+        "profile_provenance": "measured"
+      }
+    ],
+    "runtime": {
+      "status": "ok",
+      "model": "openai-community/gpt2-xl",
+      "engine_mode": "eager",
+      "requested_targets": [
+        "g4dn.xlarge",
+        "g5.xlarge",
+        "g6.xlarge",
+        "g6e.xlarge"
+      ],
+      "not_installed_targets": [],
+      "succeeded": 4,
+      "failed": 0,
+      "incomplete": 0,
+      "predictions": [
+        {
+          "status": "ok",
+          "target_instance": "g4dn.xlarge",
+          "engine_mode": "eager",
+          "mode": "generate",
+          "prediction_scope": "generate_request_e2e",
+          "prediction_complete": true,
+          "generation_coverage": "prefill_and_decode",
+          "decode_included": true,
+          "max_new_tokens_applied": true,
+          "architecture_validation_status": "experimental_unvalidated",
+          "validation_scope": "architecture_signature",
+          "architecture_signature": {
+            "features": {
+              "model_type": "gpt2",
+              "encoder_decoder": false,
+              "attention": "mha",
+              "activation": "gelu_new",
+              "moe": false,
+              "local_or_sparse_attention": false,
+              "lm_head_tied": true,
+              "attention_bias": null,
+              "mlp_bias": null,
+              "rope_scaling": null
+            },
+            "reasons": [
+              "no E2E-measured Generate reference for this model_type"
+            ]
+          },
+          "attention_implementation": "eager",
+          "batch_size": 1,
+          "seq_len": 128,
+          "max_new_tokens": 128,
+          "predicted_median_ms": 6354.444165624989,
+          "raw_predicted_median_ms": 6354.444165624989,
+          "decode_correction": {
+            "method": "cuda_event_ridge_alpha_10",
+            "applied": true,
+            "training_models": [
+              "gpt2",
+              "qwen2.5-1.5b",
+              "tinyllama-1.1b"
+            ],
+            "training_rows": 60,
+            "anchors": [
+              128,
+              254
+            ],
+            "mean_correction_ratio": 1.7923803846768778,
+            "baseline_decode_ms": 3529.088554704249,
+            "corrected_decode_ms": 6325.469101239552
+          },
+          "predicted_p90_ms": 6427.796144043633,
+          "p90_status": "diagnostic_uncalibrated",
+          "predicted_throughput_rps": 0.15737017651513904,
+          "official_estimate": "predicted_median_ms",
+          "breakdown": {
+            "device_resident_ms": 6354.432173673065,
+            "prefill_ms": 28.963072433512554,
+            "decode_ms": 6325.469101239552,
+            "h2d_ms": 0.0030128239647872574,
+            "d2h_ms": 0.0034878559600339093,
+            "final_sync_ms": 0.005491271999972014,
+            "request_e2e_terms": [
+              "h2d_ms",
+              "prefill_ms",
+              "decode_ms",
+              "d2h_ms",
+              "final_sync_ms"
+            ],
+            "completion_wait": "counted_once_in_scheduled_prefill_decode",
+            "decode_steps": 127,
+            "first_decode_cache_length": 128,
+            "last_decode_cache_length": 254,
+            "cache_anchors_used": [
+              128,
+              254
+            ],
+            "p90_request_e2e_calculated_ms": 6427.796144043633,
+            "prefill_phase": {
+              "scheduled_ms": 28.963072433512554,
+              "kernel_sum_ms": 15.9631,
+              "routed_nodes": 1114,
+              "predicted_framework_host_ms": 15.039152486990165
+            },
+            "decode_anchor_phases": {
+              "128": {
+                "scheduled_ms": 27.788098855938898,
+                "kernel_sum_ms": 14.7648,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 13.340720152427899
+              },
+              "254": {
+                "scheduled_ms": 27.788098855938898,
+                "kernel_sum_ms": 15.009599999999999,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 13.340720152427899
+              }
+            }
+          },
+          "graph_extraction": {
+            "method": "torch.export(strict=False) on meta/FakeTensor, use_cache=True",
+            "wrapper": "model.forward",
+            "graph_breaks": 0,
+            "lm_head_module": "lm_head",
+            "num_logits_to_keep_applied": false,
+            "lm_head_linear_nodes": {
+              "prefill": 1,
+              "decode@128": 1,
+              "decode@254": 1
+            },
+            "prefill_graph_nodes": 3339,
+            "decode_graph_nodes": {
+              "128": 3483,
+              "254": 3483
+            },
+            "attempts": [
+              {
+                "wrapper": "model.forward",
+                "stage": "prefill",
+                "status": "ok"
+              }
+            ]
+          },
+          "compiled_compatibility_adaptations": [],
+          "runtime_versions": {
+            "torch": "2.14.0+cpu",
+            "transformers": "4.45.1"
+          },
+          "warnings": [
+            "Generate prediction succeeded, but this architecture has not been validated against measured runtime.",
+            "Generate P90 is a diagnostic value from the existing per-operation P90 models (Generate host time uses the median host model); its 90% coverage has not been validated."
+          ],
+          "instance_type": "g4dn.xlarge",
+          "model": "openai-community/gpt2-xl",
+          "workload_type": "decoder_llm",
+          "dtype": "fp16",
+          "model_config_source": "autoconfig",
+          "profile_provenance": {
+            "status": "measured",
+            "gpu_base_target": "g4dn.xlarge",
+            "source": "full_target_artifacts"
+          },
+          "validated_range": {
+            "batch_size": {
+              "min": 1,
+              "max": 128,
+              "measured": [
+                1,
+                8,
+                16,
+                32,
+                128
+              ]
+            },
+            "input_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "output_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "resolution": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                224,
+                256,
+                512
+              ]
+            },
+            "vit_resolution": {
+              "measured": [
+                224
+              ]
+            },
+            "workload_types": [
+              "decoder_llm",
+              "text_encdec",
+              "vision_cls"
+            ]
+          },
+          "validation_status": "within_validated_range"
+        },
+        {
+          "status": "ok",
+          "target_instance": "g5.xlarge",
+          "engine_mode": "eager",
+          "mode": "generate",
+          "prediction_scope": "generate_request_e2e",
+          "prediction_complete": true,
+          "generation_coverage": "prefill_and_decode",
+          "decode_included": true,
+          "max_new_tokens_applied": true,
+          "architecture_validation_status": "experimental_unvalidated",
+          "validation_scope": "architecture_signature",
+          "architecture_signature": {
+            "features": {
+              "model_type": "gpt2",
+              "encoder_decoder": false,
+              "attention": "mha",
+              "activation": "gelu_new",
+              "moe": false,
+              "local_or_sparse_attention": false,
+              "lm_head_tied": true,
+              "attention_bias": null,
+              "mlp_bias": null,
+              "rope_scaling": null
+            },
+            "reasons": [
+              "no E2E-measured Generate reference for this model_type"
+            ]
+          },
+          "attention_implementation": "eager",
+          "batch_size": 1,
+          "seq_len": 128,
+          "max_new_tokens": 128,
+          "predicted_median_ms": 4977.075977852149,
+          "raw_predicted_median_ms": 4977.075977852149,
+          "decode_correction": {
+            "method": "cuda_event_ridge_alpha_10",
+            "applied": true,
+            "training_models": [
+              "gpt2",
+              "qwen2.5-1.5b",
+              "tinyllama-1.1b"
+            ],
+            "training_rows": 60,
+            "anchors": [
+              128,
+              254
+            ],
+            "mean_correction_ratio": 1.659525011723828,
+            "baseline_decode_ms": 2985.0258872296777,
+            "corrected_decode_ms": 4953.725120500764
+          },
+          "predicted_p90_ms": 4993.874656107109,
+          "p90_status": "diagnostic_uncalibrated",
+          "predicted_throughput_rps": 0.20092118433593792,
+          "official_estimate": "predicted_median_ms",
+          "breakdown": {
+            "device_resident_ms": 4977.066354092599,
+            "prefill_ms": 23.34123359183465,
+            "decode_ms": 4953.725120500764,
+            "h2d_ms": 0.002496819313352665,
+            "d2h_ms": 0.002035810236643399,
+            "final_sync_ms": 0.005091129999982513,
+            "request_e2e_terms": [
+              "h2d_ms",
+              "prefill_ms",
+              "decode_ms",
+              "d2h_ms",
+              "final_sync_ms"
+            ],
+            "completion_wait": "counted_once_in_scheduled_prefill_decode",
+            "decode_steps": 127,
+            "first_decode_cache_length": 128,
+            "last_decode_cache_length": 254,
+            "cache_anchors_used": [
+              128,
+              254
+            ],
+            "p90_request_e2e_calculated_ms": 4993.874656107109,
+            "prefill_phase": {
+              "scheduled_ms": 23.34123359183465,
+              "kernel_sum_ms": 9.7823,
+              "routed_nodes": 1114,
+              "predicted_framework_host_ms": 11.292078886526838
+            },
+            "decode_anchor_phases": {
+              "128": {
+                "scheduled_ms": 23.504140844328184,
+                "kernel_sum_ms": 9.851099999999999,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 11.059498663871544
+              },
+              "254": {
+                "scheduled_ms": 23.504140844328184,
+                "kernel_sum_ms": 9.3809,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 11.059498663871544
+              }
+            }
+          },
+          "graph_extraction": {
+            "method": "torch.export(strict=False) on meta/FakeTensor, use_cache=True",
+            "wrapper": "model.forward",
+            "graph_breaks": 0,
+            "lm_head_module": "lm_head",
+            "num_logits_to_keep_applied": false,
+            "lm_head_linear_nodes": {
+              "prefill": 1,
+              "decode@128": 1,
+              "decode@254": 1
+            },
+            "prefill_graph_nodes": 3339,
+            "decode_graph_nodes": {
+              "128": 3483,
+              "254": 3483
+            },
+            "attempts": [
+              {
+                "wrapper": "model.forward",
+                "stage": "prefill",
+                "status": "ok"
+              }
+            ]
+          },
+          "compiled_compatibility_adaptations": [],
+          "runtime_versions": {
+            "torch": "2.14.0+cpu",
+            "transformers": "4.45.1"
+          },
+          "warnings": [
+            "Generate prediction succeeded, but this architecture has not been validated against measured runtime.",
+            "Generate P90 is a diagnostic value from the existing per-operation P90 models (Generate host time uses the median host model); its 90% coverage has not been validated."
+          ],
+          "instance_type": "g5.xlarge",
+          "model": "openai-community/gpt2-xl",
+          "workload_type": "decoder_llm",
+          "dtype": "fp16",
+          "model_config_source": "autoconfig",
+          "profile_provenance": {
+            "status": "measured",
+            "gpu_base_target": "g5.xlarge",
+            "source": "full_target_artifacts"
+          },
+          "validated_range": {
+            "batch_size": {
+              "min": 1,
+              "max": 128,
+              "measured": [
+                1,
+                8,
+                16,
+                32,
+                128
+              ]
+            },
+            "input_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "output_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "resolution": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                224,
+                256,
+                512
+              ]
+            },
+            "vit_resolution": {
+              "measured": [
+                224
+              ]
+            },
+            "workload_types": [
+              "decoder_llm",
+              "text_encdec",
+              "vision_cls"
+            ]
+          },
+          "validation_status": "within_validated_range"
+        },
+        {
+          "status": "ok",
+          "target_instance": "g6.xlarge",
+          "engine_mode": "eager",
+          "mode": "generate",
+          "prediction_scope": "generate_request_e2e",
+          "prediction_complete": true,
+          "generation_coverage": "prefill_and_decode",
+          "decode_included": true,
+          "max_new_tokens_applied": true,
+          "architecture_validation_status": "experimental_unvalidated",
+          "validation_scope": "architecture_signature",
+          "architecture_signature": {
+            "features": {
+              "model_type": "gpt2",
+              "encoder_decoder": false,
+              "attention": "mha",
+              "activation": "gelu_new",
+              "moe": false,
+              "local_or_sparse_attention": false,
+              "lm_head_tied": true,
+              "attention_bias": null,
+              "mlp_bias": null,
+              "rope_scaling": null
+            },
+            "reasons": [
+              "no E2E-measured Generate reference for this model_type"
+            ]
+          },
+          "attention_implementation": "eager",
+          "batch_size": 1,
+          "seq_len": 128,
+          "max_new_tokens": 128,
+          "predicted_median_ms": 3957.9083678831507,
+          "raw_predicted_median_ms": 3957.9083678831507,
+          "decode_correction": {
+            "method": "cuda_event_ridge_alpha_10",
+            "applied": true,
+            "training_models": [
+              "gpt2",
+              "qwen2.5-1.5b",
+              "tinyllama-1.1b"
+            ],
+            "training_rows": 60,
+            "anchors": [
+              128,
+              254
+            ],
+            "mean_correction_ratio": 1.842356982810383,
+            "baseline_decode_ms": 2139.360720239656,
+            "corrected_decode_ms": 3941.466161683794
+          },
+          "predicted_p90_ms": 4099.70235230856,
+          "p90_status": "diagnostic_uncalibrated",
+          "predicted_throughput_rps": 0.2526587043082153,
+          "official_estimate": "predicted_median_ms",
+          "breakdown": {
+            "device_resident_ms": 3957.9008683831803,
+            "prefill_ms": 16.434706699386247,
+            "decode_ms": 3941.466161683794,
+            "h2d_ms": 0.0020920415738678545,
+            "d2h_ms": 0.0015474583963691376,
+            "final_sync_ms": 0.00386,
+            "request_e2e_terms": [
+              "h2d_ms",
+              "prefill_ms",
+              "decode_ms",
+              "d2h_ms",
+              "final_sync_ms"
+            ],
+            "completion_wait": "counted_once_in_scheduled_prefill_decode",
+            "decode_steps": 127,
+            "first_decode_cache_length": 128,
+            "last_decode_cache_length": 254,
+            "cache_anchors_used": [
+              128,
+              254
+            ],
+            "p90_request_e2e_calculated_ms": 4099.70235230856,
+            "prefill_phase": {
+              "scheduled_ms": 16.434706699386247,
+              "kernel_sum_ms": 7.812900000000001,
+              "routed_nodes": 1114,
+              "predicted_framework_host_ms": 7.449373749430853
+            },
+            "decode_anchor_phases": {
+              "128": {
+                "scheduled_ms": 16.84536000188711,
+                "kernel_sum_ms": 11.041599999999999,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 7.545553593620136
+              },
+              "254": {
+                "scheduled_ms": 16.84536000188711,
+                "kernel_sum_ms": 10.662600000000001,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 7.545553593620136
+              }
+            }
+          },
+          "graph_extraction": {
+            "method": "torch.export(strict=False) on meta/FakeTensor, use_cache=True",
+            "wrapper": "model.forward",
+            "graph_breaks": 0,
+            "lm_head_module": "lm_head",
+            "num_logits_to_keep_applied": false,
+            "lm_head_linear_nodes": {
+              "prefill": 1,
+              "decode@128": 1,
+              "decode@254": 1
+            },
+            "prefill_graph_nodes": 3339,
+            "decode_graph_nodes": {
+              "128": 3483,
+              "254": 3483
+            },
+            "attempts": [
+              {
+                "wrapper": "model.forward",
+                "stage": "prefill",
+                "status": "ok"
+              }
+            ]
+          },
+          "compiled_compatibility_adaptations": [],
+          "runtime_versions": {
+            "torch": "2.14.0+cpu",
+            "transformers": "4.45.1"
+          },
+          "warnings": [
+            "Generate prediction succeeded, but this architecture has not been validated against measured runtime.",
+            "Generate P90 is a diagnostic value from the existing per-operation P90 models (Generate host time uses the median host model); its 90% coverage has not been validated."
+          ],
+          "instance_type": "g6.xlarge",
+          "model": "openai-community/gpt2-xl",
+          "workload_type": "decoder_llm",
+          "dtype": "fp16",
+          "model_config_source": "autoconfig",
+          "profile_provenance": {
+            "status": "measured",
+            "gpu_base_target": "g6.xlarge",
+            "source": "full_target_artifacts"
+          },
+          "validated_range": {
+            "batch_size": {
+              "min": 1,
+              "max": 128,
+              "measured": [
+                1,
+                8,
+                16,
+                32,
+                128
+              ]
+            },
+            "input_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "output_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "resolution": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                224,
+                256,
+                512
+              ]
+            },
+            "vit_resolution": {
+              "measured": [
+                224
+              ]
+            },
+            "workload_types": [
+              "decoder_llm",
+              "text_encdec",
+              "vision_cls"
+            ]
+          },
+          "validation_status": "within_validated_range"
+        },
+        {
+          "status": "ok",
+          "target_instance": "g6e.xlarge",
+          "engine_mode": "eager",
+          "mode": "generate",
+          "prediction_scope": "generate_request_e2e",
+          "prediction_complete": true,
+          "generation_coverage": "prefill_and_decode",
+          "decode_included": true,
+          "max_new_tokens_applied": true,
+          "architecture_validation_status": "experimental_unvalidated",
+          "validation_scope": "architecture_signature",
+          "architecture_signature": {
+            "features": {
+              "model_type": "gpt2",
+              "encoder_decoder": false,
+              "attention": "mha",
+              "activation": "gelu_new",
+              "moe": false,
+              "local_or_sparse_attention": false,
+              "lm_head_tied": true,
+              "attention_bias": null,
+              "mlp_bias": null,
+              "rope_scaling": null
+            },
+            "reasons": [
+              "no E2E-measured Generate reference for this model_type"
+            ]
+          },
+          "attention_implementation": "eager",
+          "batch_size": 1,
+          "seq_len": 128,
+          "max_new_tokens": 128,
+          "predicted_median_ms": 2996.507149859204,
+          "raw_predicted_median_ms": 2996.507149859204,
+          "decode_correction": {
+            "method": "cuda_event_ridge_alpha_10",
+            "applied": true,
+            "training_models": [
+              "gpt2",
+              "qwen2.5-1.5b",
+              "tinyllama-1.1b"
+            ],
+            "training_rows": 60,
+            "anchors": [
+              128,
+              254
+            ],
+            "mean_correction_ratio": 1.4984530270816143,
+            "baseline_decode_ms": 1989.1042967979022,
+            "corrected_decode_ms": 2980.579354717866
+          },
+          "predicted_p90_ms": 3011.1946498592006,
+          "p90_status": "diagnostic_uncalibrated",
+          "predicted_throughput_rps": 0.3337218801720485,
+          "official_estimate": "predicted_median_ms",
+          "breakdown": {
+            "device_resident_ms": 2996.4992156555354,
+            "prefill_ms": 15.91986093766972,
+            "decode_ms": 2980.579354717866,
+            "h2d_ms": 0.0023011452774757924,
+            "d2h_ms": 0.001559166390931168,
+            "final_sync_ms": 0.0040738920000080725,
+            "request_e2e_terms": [
+              "h2d_ms",
+              "prefill_ms",
+              "decode_ms",
+              "d2h_ms",
+              "final_sync_ms"
+            ],
+            "completion_wait": "counted_once_in_scheduled_prefill_decode",
+            "decode_steps": 127,
+            "first_decode_cache_length": 128,
+            "last_decode_cache_length": 254,
+            "cache_anchors_used": [
+              128,
+              254
+            ],
+            "p90_request_e2e_calculated_ms": 3011.1946498592006,
+            "prefill_phase": {
+              "scheduled_ms": 15.91986093766972,
+              "kernel_sum_ms": 7.6945,
+              "routed_nodes": 1114,
+              "predicted_framework_host_ms": 6.80205756370505
+            },
+            "decode_anchor_phases": {
+              "128": {
+                "scheduled_ms": 15.662238557463812,
+                "kernel_sum_ms": 8.0039,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 6.231043600705484
+              },
+              "254": {
+                "scheduled_ms": 15.662238557463812,
+                "kernel_sum_ms": 7.4041,
+                "routed_nodes": 1162,
+                "predicted_framework_host_ms": 6.231043600705484
+              }
+            }
+          },
+          "graph_extraction": {
+            "method": "torch.export(strict=False) on meta/FakeTensor, use_cache=True",
+            "wrapper": "model.forward",
+            "graph_breaks": 0,
+            "lm_head_module": "lm_head",
+            "num_logits_to_keep_applied": false,
+            "lm_head_linear_nodes": {
+              "prefill": 1,
+              "decode@128": 1,
+              "decode@254": 1
+            },
+            "prefill_graph_nodes": 3339,
+            "decode_graph_nodes": {
+              "128": 3483,
+              "254": 3483
+            },
+            "attempts": [
+              {
+                "wrapper": "model.forward",
+                "stage": "prefill",
+                "status": "ok"
+              }
+            ]
+          },
+          "compiled_compatibility_adaptations": [],
+          "runtime_versions": {
+            "torch": "2.14.0+cpu",
+            "transformers": "4.45.1"
+          },
+          "warnings": [
+            "Generate prediction succeeded, but this architecture has not been validated against measured runtime.",
+            "Generate P90 is a diagnostic value from the existing per-operation P90 models (Generate host time uses the median host model); its 90% coverage has not been validated."
+          ],
+          "instance_type": "g6e.xlarge",
+          "model": "openai-community/gpt2-xl",
+          "workload_type": "decoder_llm",
+          "dtype": "fp16",
+          "model_config_source": "autoconfig",
+          "profile_provenance": {
+            "status": "measured",
+            "gpu_base_target": "g6e.xlarge",
+            "source": "full_target_artifacts"
+          },
+          "validated_range": {
+            "batch_size": {
+              "min": 1,
+              "max": 128,
+              "measured": [
+                1,
+                8,
+                16,
+                32,
+                128
+              ]
+            },
+            "input_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "output_length": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                256,
+                512
+              ]
+            },
+            "resolution": {
+              "min": 128,
+              "max": 512,
+              "measured": [
+                128,
+                224,
+                256,
+                512
+              ]
+            },
+            "vit_resolution": {
+              "measured": [
+                224
+              ]
+            },
+            "workload_types": [
+              "decoder_llm",
+              "text_encdec",
+              "vision_cls"
+            ]
+          },
+          "validation_status": "within_validated_range"
+        }
+      ]
+    }
+  }
+}

@@ -32,7 +32,9 @@ SLO를 만족하는 가장 싼 인스턴스로 vLLM 서빙을 배포하고, 실�
 ---
 
 ## 7-1. CloudGPUFit 예측
-- 대상: `skmbkang/tinystories-gpt2-30m-sft`, decoder_llm, fp16, generate, 입력 64 + 생성 128 (n_positions 256 이내)
+- 대상 4모델: `skmbkang/tinystories-gpt2-30m-sft`(30M, 오버헤드 지배), `openai-community/gpt2-medium`(355M), `openai-community/gpt2-xl`(1.5B, 메모리 한계), `Qwen/Qwen2.5-1.5B`(검증된 구조 대조군)
+  - 이유: 30M만으로는 GPU 성능이 결과를 좌우하는 영역을 검증할 수 없음. 같은 구조(GPT-2)로 크기만 바꾸고, 같은 크기의 검증 구조(Qwen2.5)로 "구조 미검증" 오차와 "예측기 자체" 오차를 분리
+- 공통 조건: decoder_llm, fp16, generate, 입력 128 + 생성 128 (128+128-1=255 ≤ n_positions 256, CloudGPUFit 검증 범위 input_length 128~512 안)
 - 배치 1 / 8 / 32, engine eager, aws_region us-east-1
 - 확인: Generate 그래프 추출 성공 여부, validated / experimental_unvalidated 표시, 인스턴스별 median·P90·처리량
 - 산출물: `docs/validation.md` 결과표의 "예측" 칸
