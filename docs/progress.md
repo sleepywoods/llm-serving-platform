@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 다음: 7-2 로컬 RTX 4060에서 HF generate() 측정 스크립트(모드 A))
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 측정 도구에 결과 저장 + 메타데이터 추가)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -62,6 +62,9 @@
 배운 점: CloudGPUFit은 config.json만 받아 구조로 예측 (가중치 무관). eager에서는 1.5B도 host 시간이 커널 시간과 비슷해 인스턴스 CPU가 순위에 영향 (g5 host 11.1ms vs g6 7.6ms) → 대역폭만 보고 한 내 예상(A10G > L4)이 틀림
 7-2에서 확인할 것: 미검증 gpt2는 보정 배율이 b1 1.5~1.86, b32 0.94~1.43이라 배치를 늘렸는데 빨라지는 예측 3건(T4 sft30m b1 1,361 → b32 868ms 등). 검증된 Qwen2.5는 단조 증가, 보정 배율 0.95~1.19 → 보정 모델의 gpt2 외삽 오류 여부. P90은 진단값(Qwen T4 b1 P90이 median의 1.9배)이라 결론에 쓰지 않음
 막혔던 점: 요청 파일과 C:\dev\CloudGPUFit 클론이 실제로 없었음 → OneDrive 원본의 orchestrator/dev/requests에 생성. gpt2는 preset이 없어 model_config_preset을 비우고 HF에서 config를 받게 함. aws_region을 생략하면 기본값이 ap-northeast-2
+7-2 진행 중 (2026-12-09): loadtest/hf_generate.py(모드 A) 로컬 검증. warmup 5 / repeat 30 결정, argparse·P90(quantiles)·peak 메모리·CV 경고 추가. 상세: docs/experiments/7-2_local_4060_variance.md
+배운 점: gpt2-medium b1은 GPU 클럭을 780MHz로 낮춰도 median이 같음(2,529 → 2,522ms) → eager 소형 배치는 CPU의 커널 제출 속도가 시간을 결정. 클럭-시간 상관관계는 인과가 거꾸로였음(CPU가 빠르면 GPU 사용률이 올라 클럭이 오름). 상관관계만으로 원인을 정하지 말고 한 변수를 고정해 확인
+AWS: 본 계정 G&VT 할당량 0 → 8 요청 거절, 사용 계획 붙여 재요청. 승인 전까지 8 vCPU 한도의 별도 측정용 계정 사용
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치

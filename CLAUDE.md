@@ -20,7 +20,7 @@
 ## 현재 상태
 - 7-1(CloudGPUFit 예측) 진행 중: `orchestrator/dev/requests/{gpt2_sft,gpt2_medium,gpt2_xl,qwen25_1p5b}_b{1,8,32}.json` (4모델 × 3배치), 결과는 `docs/experiments/e1/pred_*.json`, us-east-1, fp16, generate 모드(seq_len 128, max_new_tokens 128), 인스턴스 g4dn/g5/g6/g6e .xlarge
   - seq_len을 64 → 128로 변경: CloudGPUFit 검증 범위(input_length 128~512) 안에 두어 E1 오차 원인을 "미검증 구조(gpt2)" 하나로 좁히기 위함. 128+128-1=255 ≤ n_positions 256
-- AWS: 새 가입 방식(Builder ID 소유) 계정, us-east-1. 할당량은 G and VT 온디맨드 8 vCPU, 스팟 8 vCPU. 7-4 전에 G&VT 16, Standard 32로 증설 요청 예정.
+- AWS: 새 가입 방식(Builder ID 소유) 계정, us-east-1. G and VT 온디맨드 할당량은 0 vCPU (2026-12-08 0 → 8 요청 거절, 사용 계획을 붙여 재요청 중). 승인 전까지 GPU 실측은 G&VT 8 vCPU 한도가 있는 별도 측정용 계정을 사용(한 번에 xlarge 1대). 7-4 전에 G&VT 16, Standard 32 증설 요청 예정. AWS Budgets 알림 $100 설정됨.
 
 ## 합의된 작업 방식
 - 7-2: EC2 명령은 내가 직접 SSH로 실행한다. 코드는 로컬 → GitHub(public) → EC2 `git pull`, 결과는 `scp`. 반복 측정은 원리를 익힌 뒤에만 SSH 세션으로 자동화.
