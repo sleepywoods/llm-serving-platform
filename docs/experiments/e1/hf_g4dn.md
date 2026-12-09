@@ -9,7 +9,7 @@
 | 이미지 | `loadtest/Dockerfile`, torch 2.14.1+cu130 (sm_75 포함), transformers 4.45.1, Python 3.11.18 |
 | 실행 | `docker run --gpus all --network host` (IMDSv2 hop limit 회피 → instance_type 기록 성공), tmux 안에서 sweep |
 | 측정 | 입력 128 + 생성 128, fp16, eager, greedy, warmup 5 / repeat 30, 조건마다 별도 프로세스 |
-| 원본 | `results/ec2/g4dn/` (JSON 21개, summary.csv, sweep 로그 6개, git 제외) |
+| 원본 | `results/ec2/g4dn/` (JSON 21개, summary.csv, sweep 로그 6개) |
 
 ## 예측 vs 실측 (median ms)
 | 모델 | B | 예측 | 실측 | 오차 (예측/실측−1) | CV | GPU util | 보정 배율 |

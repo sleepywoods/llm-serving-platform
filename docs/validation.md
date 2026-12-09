@@ -9,7 +9,7 @@
 | 인스턴스 | g4dn.xlarge (T4), g5.xlarge (A10G), g6.xlarge (L4), g6e.xlarge (L40S), us-east-1 |
 | 예측 도구 | CloudGPUFit `orchestrator/dev/predict_from_file.py` (commit b897acf0), torch 2.14.0+cpu, transformers 4.45.1, 2026-12-07 |
 | 원본 결과 | `docs/experiments/e1/pred_*.json` (구간별 분해, 보정 배율, 경고 포함) |
-| HF 실측 | `loadtest/hf_generate.py` 컨테이너(torch 2.14.1+cu130, transformers 4.45.1), warmup 5 / repeat 30 median, DLAMI PyTorch 2.14 (Ubuntu 26.04) `ami-0bbbc42928d33e71c`, 원본 `results/ec2/<인스턴스>/` (git 제외). 상세: `docs/experiments/e1/hf_g4dn.md` |
+| HF 실측 | `loadtest/hf_generate.py` 컨테이너(torch 2.14.1+cu130, transformers 4.45.1), warmup 5 / repeat 30 median, DLAMI PyTorch 2.14 (Ubuntu 26.04) `ami-0bbbc42928d33e71c`, 원본 `results/ec2/<인스턴스>/`. 상세: `docs/experiments/e1/hf_g4dn.md` |
 
 ## 대상 모델과 예측 상태
 | 모델 | 파라미터 | 구조 | `architecture_validation_status` | `validation_status` | 역할 |
