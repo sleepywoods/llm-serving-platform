@@ -11,9 +11,11 @@ import time
 import urllib.request
 from pathlib import Path
 
+import sys
+
 import torch
 import transformers
-from transformers import AutoModelForCausalLM
+from transformers import AutoConfig, AutoModelForCausalLM
 
 
 def parse_args():
@@ -226,8 +228,23 @@ def save_results(args, meta, warm, times, run_t0, gpu_samples, summary):
     return out_dir / f"{tag}.json"
 
 
+def check_length(args):
+    """입력 + 생성 길이가 모델의 최대 위치 수를 넘으면 모델을 올리기 전에 바로 실패한다(fail fast).
+
+    넘긴 채로 실행하면 위치 임베딩 조회가 범위를 벗어나 CUDA device-side assert가 대량으로
+    찍히고, 원인과 무관한 위치에서 에러가 보고된다(CUDA 에러는 비동기로 보고됨).
+    """
+    config = AutoConfig.from_pretrained(args.model)   # 가중치 없이 config.json만 받음
+    max_pos = getattr(config, "max_position_embeddings", None)   # gpt2는 n_positions의 별칭
+    total = args.seq_len + args.new_tokens - 1   # 마지막 생성 토큰은 입력으로 다시 들어가지 않음
+    if max_pos is not None and total > max_pos:
+        sys.exit(f"ERROR: seq_len {args.seq_len} + new_tokens {args.new_tokens} - 1 = {total} "
+                 f"> max_position_embeddings {max_pos} ({args.model})")
+
+
 def main():
     args = parse_args()
+    check_length(args)
     meta = collect_meta()
     model = load_model(args.model)
     vocab = model.config.vocab_size

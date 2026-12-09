@@ -64,7 +64,7 @@
 막혔던 점: 요청 파일과 C:\dev\CloudGPUFit 클론이 실제로 없었음 → OneDrive 원본의 orchestrator/dev/requests에 생성. gpt2는 preset이 없어 model_config_preset을 비우고 HF에서 config를 받게 함. aws_region을 생략하면 기본값이 ap-northeast-2
 7-2 진행 중 (2026-12-09): loadtest/hf_generate.py(모드 A) 로컬 검증. warmup 5 / repeat 30 결정, argparse·P90(quantiles)·peak 메모리·CV 경고 추가. 상세: docs/experiments/7-2_local_4060_variance.md
 배운 점: gpt2-medium b1은 GPU 클럭을 780MHz로 낮춰도 median이 같음(2,529 → 2,522ms) → eager 소형 배치는 CPU의 커널 제출 속도가 시간을 결정. 클럭-시간 상관관계는 인과가 거꾸로였음(CPU가 빠르면 GPU 사용률이 올라 클럭이 오름). 상관관계만으로 원인을 정하지 말고 한 변수를 고정해 확인
-AWS: 본 계정 G&VT 할당량 0 → 8 요청 거절, 사용 계획 붙여 재요청. 승인 전까지 8 vCPU 한도의 별도 측정용 계정 사용
+AWS: 본 계정 G&VT 온디맨드 할당량 0 → 8 요청이 처음에 거절됨 → 사용 계획(1~2시간씩 한 대만 쓰고 종료, 예산 알림 $100)을 붙여 재요청 → 8 vCPU 승인. 7-4 전에 16으로 증설 요청 필요
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치
