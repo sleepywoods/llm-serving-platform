@@ -24,6 +24,12 @@ ARG TORCH_VERSION=2.14.1
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu130
 RUN pip install torch==${TORCH_VERSION} --index-url ${TORCH_INDEX_URL}
 
+# torch 2.14는 일부 연산(예: Qwen2 RoPE의 bmm outer product)을 Triton 커널로 보낸다.
+# Triton은 처음 실행할 때 작은 C 모듈을 컴파일하므로 C 컴파일러가 필요하다 (slim 이미지에는 없음).
+# torch 층 뒤에 두어, 이 층을 바꿔도 torch 층 캐시는 유지되게 한다.
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 # --- 2층: transformers (버전을 바꿔 가며 비교할 대상) ---
 # ARG를 이 위치에 선언해야 버전을 바꿔도 위의 torch 층은 캐시에서 재사용된다
 ARG TRANSFORMERS_VERSION=4.45.1
