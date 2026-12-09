@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 측정 도구에 결과 저장 + 메타데이터 추가)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 컨테이너화 완료, EC2 실측 g4dn 완료 → g6, g5, g6e)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -65,6 +65,11 @@
 7-2 진행 중 (2026-12-09): loadtest/hf_generate.py(모드 A) 로컬 검증. warmup 5 / repeat 30 결정, argparse·P90(quantiles)·peak 메모리·CV 경고 추가. 상세: docs/experiments/7-2_local_4060_variance.md
 배운 점: gpt2-medium b1은 GPU 클럭을 780MHz로 낮춰도 median이 같음(2,529 → 2,522ms) → eager 소형 배치는 CPU의 커널 제출 속도가 시간을 결정. 클럭-시간 상관관계는 인과가 거꾸로였음(CPU가 빠르면 GPU 사용률이 올라 클럭이 오름). 상관관계만으로 원인을 정하지 말고 한 변수를 고정해 확인
 AWS: 본 계정 G&VT 온디맨드 할당량 0 → 8 요청이 처음에 거절됨 → 사용 계획(1~2시간씩 한 대만 쓰고 종료, 예산 알림 $100)을 붙여 재요청 → 8 vCPU 승인. 7-4 전에 16으로 증설 요청 필요
+7-2 컨테이너화 (2026-12-09): loadtest/Dockerfile (python:3.11-slim + torch 2.14.1 cu130 + transformers ARG), 층 순서로 torch 캐시 재사용(486s → 34s). 로컬 버전 A/B는 잡음(라운드 drift 18%)에 묻혀 결론 불가. 상세: docs/experiments/7-2_container_transformers_ab.md
+7-2 EC2 g4dn (2026-12-09): 12조건 측정, CV 0.1~3% (노트북 1/5 이하). 오차 sft30m b1 +83%, gpt2-xl b1 +32%, gpt2-medium −2.5~+11%, Qwen +8~24%. 상세: docs/experiments/e1/hf_g4dn.md
+배운 점: 큰 오차는 Decode Ridge 보정의 학습 범위(hidden 768~2048, 12~28층) 밖 모델(sft30m 384/6층, gpt2-xl 48층)에 몰림. 배치를 늘리면 빨라지는 예측은 틀렸음(실측은 단조 증가). EC2에서는 transformers 5.18이 GPU 병목에서 1~6% 빠름이 판별됨(노트북에서는 불가)
+막혔던 점: Qwen만 실패 — torch 2.14가 RoPE 연산을 Triton으로 보내는데 slim 이미지에 C 컴파일러 없음 → gcc 층 추가. 조건별 프로세스 분리 덕분에 다른 조건은 영향 없음
+결정: E1은 transformers 4.45.1(예측기 보정 조건), AMI ami-0bbbc42928d33e71c를 4종 공통 사용. 보정 재학습은 E2 결과를 본 뒤 판단 (대안: 학습 범위 밖 경고)
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치

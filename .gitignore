@@ -2,6 +2,7 @@
 .env
 .env.*
 *.pem
+*.ppk
 *.key
 
 # Terraform
@@ -16,8 +17,7 @@ crash.log
 __pycache__/
 *.pyc
 
-# 측정 원본 (큰 파일은 D:\mini-llm-data에 보관)
-results/raw/
+# 측정 원본은 git에 포함 (재측정 비용이 드는 근거 자료). 단일 파일이 수십 MB를 넘으면 D:\mini-llm-data로
 
 # Claude Code 개인 설정
 .claude/settings.local.json

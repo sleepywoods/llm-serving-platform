@@ -1,0 +1,163 @@
+{
+  "meta": {
+    "timestamp_utc": "20261209T063054Z",
+    "instance_type": null,
+    "instance_type_error": "URLError: <urlopen error [WinError 10051] \uc5f0\uacb0\ud560 \uc218 \uc5c6\ub294 \ub124\ud2b8\uc6cc\ud06c\uc5d0\uc11c \uc18c\ucf13 \uc791\uc5c5\uc744 \uc2dc\ub3c4\ud588\uc2b5\ub2c8\ub2e4>",
+    "cpu": "AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD",
+    "cpu_count": 16,
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "driver": "610.91",
+    "torch": "2.14.1+cu130",
+    "cuda": "13.0",
+    "transformers": "5.18.0",
+    "python": "3.11.5",
+    "os": "Windows-10-10.0.26300-SP0"
+  },
+  "config": {
+    "model": "skmbkang/tinystories-gpt2-30m-sft",
+    "batch": 1,
+    "seq_len": 128,
+    "new_tokens": 128,
+    "warmup": 2,
+    "repeat": 5,
+    "out_dir": "results/raw",
+    "gpu_sample_ms": 500
+  },
+  "warmup_ms": [
+    2027.4077000212856,
+    1184.27349999547
+  ],
+  "runs_ms": [
+    1287.9639000166208,
+    1294.9995000089984,
+    1169.4204000232276,
+    1287.9619000013918,
+    1189.19599999208
+  ],
+  "run_t0": [
+    1796797859.8387876,
+    1796797861.127334,
+    1796797862.4223864,
+    1796797863.5919561,
+    1796797864.879003
+  ],
+  "gpu_samples": [
+    {
+      "t": 1796797859.911,
+      "sm_mhz": 2250.0,
+      "util_pct": 11.0,
+      "power_w": 22.68,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797860.417,
+      "sm_mhz": 2250.0,
+      "util_pct": 11.0,
+      "power_w": 20.5,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797860.919,
+      "sm_mhz": 2250.0,
+      "util_pct": 12.0,
+      "power_w": 19.49,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797861.427,
+      "sm_mhz": 2250.0,
+      "util_pct": 13.0,
+      "power_w": 19.6,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797861.939,
+      "sm_mhz": 2250.0,
+      "util_pct": 12.0,
+      "power_w": 19.85,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797862.441,
+      "sm_mhz": 2250.0,
+      "util_pct": 15.0,
+      "power_w": 19.6,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797862.954,
+      "sm_mhz": 2250.0,
+      "util_pct": 9.0,
+      "power_w": 19.67,
+      "temp_c": 46.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797863.463,
+      "sm_mhz": 1050.0,
+      "util_pct": 20.0,
+      "power_w": 17.84,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797863.978,
+      "sm_mhz": 960.0,
+      "util_pct": 42.0,
+      "power_w": 14.05,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000001"
+    },
+    {
+      "t": 1796797864.49,
+      "sm_mhz": 1140.0,
+      "util_pct": 24.0,
+      "power_w": 11.73,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797864.994,
+      "sm_mhz": 1140.0,
+      "util_pct": 17.0,
+      "power_w": 11.84,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797865.502,
+      "sm_mhz": 1140.0,
+      "util_pct": 20.0,
+      "power_w": 12.11,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000024"
+    },
+    {
+      "t": 1796797866.012,
+      "sm_mhz": 1140.0,
+      "util_pct": 14.0,
+      "power_w": 12.16,
+      "temp_c": 45.0,
+      "reason": "0x0000000000000024"
+    }
+  ],
+  "summary": {
+    "median": 1287.9619000013918,
+    "p90": 1297.8137400059495,
+    "min": 1169.4204000232276,
+    "max": 1294.9995000089984,
+    "cv": 4.917329919006433,
+    "tok_s": 99.38182177583178,
+    "peak_gb": 0.072613376,
+    "gpu_samples": 13,
+    "gpu_sm_mhz_median": 2250.0,
+    "gpu_util_mean": 16.923076923076923,
+    "gpu_idle_frac": 0.07692307692307693
+  }
+}
