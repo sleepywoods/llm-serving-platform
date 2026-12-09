@@ -15,6 +15,7 @@ import sys
 
 import torch
 import transformers
+from packaging.version import Version   # transformers의 의존성이라 별도 설치 불필요
 from transformers import AutoConfig, AutoModelForCausalLM
 
 
@@ -32,10 +33,17 @@ def parse_args():
 
 
 def load_model(name):
+    # 정밀도 인자 이름이 버전마다 다름: 최신은 dtype, 4.45.1 등 이전 버전은 torch_dtype.
+    # 이전 버전에 dtype을 넘기면 에러 없이 무시되어 fp32로 올라갈 수 있으므로 아래에서 직접 확인한다.
+    # (기준 4.56은 dtype이 도입된 버전으로 알고 있으나 확인 필요 → 틀려도 assert가 잡아냄)
+    key = "dtype" if Version(transformers.__version__) >= Version("4.56") else "torch_dtype"
     model = AutoModelForCausalLM.from_pretrained(
-        name, dtype=torch.float16, attn_implementation="eager"
+        name, attn_implementation="eager", **{key: torch.float16}
     )
-    return model.cuda().eval()
+    model = model.cuda().eval()
+    actual = next(model.parameters()).dtype
+    assert actual == torch.float16, f"expected float16 weights, got {actual} (transformers {transformers.__version__})"
+    return model
 
 
 def make_inputs(vocab, batch, seq_len, seed=0):
@@ -209,7 +217,8 @@ def save_results(args, meta, warm, times, run_t0, gpu_samples, summary):
     (out_dir / f"{tag}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
     row = {"timestamp_utc": meta["timestamp_utc"], "instance_type": meta["instance_type"],
-           "gpu": meta["gpu"], "model": args.model, "batch": args.batch,
+           "gpu": meta["gpu"], "transformers": meta["transformers"],
+           "model": args.model, "batch": args.batch,
            **{k: (round(v, 2) if isinstance(v, float) else v) for k, v in summary.items()},
            "file": f"{tag}.json"}
     csv_path = out_dir / "summary.csv"
