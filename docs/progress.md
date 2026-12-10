@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 컨테이너화 완료, EC2 실측 g4dn·g6 완료 → g5, g6e)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 컨테이너화 완료, EC2 실측 g4dn·g6·g5 완료 → g6e)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -72,6 +72,7 @@ AWS: 본 계정 G&VT 온디맨드 할당량 0 → 8 요청이 처음에 거절�
 결정: E1은 transformers 4.45.1(예측기 보정 조건), AMI ami-0bbbc42928d33e71c를 4종 공통 사용. 보정 재학습은 E2 결과를 본 뒤 판단 (대안: 학습 범위 밖 경고)
 7-2 EC2 g6 (2026-12-10): 12조건, sweep 23분, CV 0.1~0.8%. 오차 sft30m +20~48%, gpt2-medium −12~−20%, gpt2-xl +4~−28%, Qwen −2~+25%. 상세: docs/experiments/e1/hf_g6.md
 배운 점: GPU마다 오차 패턴이 다름(gpt2-medium이 g4dn에서는 ±11%, g6에서는 과소 예측). Decode Ridge가 GPU별로 학습되므로 외삽 방향도 GPU마다 다름. Qwen b32 +24~25%, gpt2-xl b32 과소 예측은 두 GPU에서 공통
+7-2 EC2 g5 (2026-12-10): 12조건, sweep 24분, CV 0.4~1.6%. b1은 예측대로 g6이 g5보다 빠름(CPU가 결정), b32는 예측(g5 우세)과 달리 gpt2-xl만 g5가 빠름(g5는 b32도 CPU 병목, util 48% vs g6 79%). 상세: docs/experiments/e1/hf_g5.md
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치
