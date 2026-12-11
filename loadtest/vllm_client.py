@@ -207,6 +207,7 @@ async def run_burst(client, args, rng) -> tuple[dict, dict]:
         await burst_once(client, args, rng)
 
     before = await scrape(client, args.base)
+    epoch0 = time.time()                 # 서버 쪽 monitor 기록을 이 구간으로 자르기 위한 실제 시각
     cpu0, wall0 = time.process_time(), time.perf_counter()
     makespans, reqs, errors = [], [], 0
     for i in range(args.repeat):
@@ -215,6 +216,7 @@ async def run_burst(client, args, rng) -> tuple[dict, dict]:
         reqs.extend(ok)
         errors += err
     client_cpu = (time.process_time() - cpu0) / (time.perf_counter() - wall0) * 100
+    epoch1 = time.time()
     after = await scrape(client, args.base)
 
     med = statistics.median(makespans)
@@ -230,6 +232,7 @@ async def run_burst(client, args, rng) -> tuple[dict, dict]:
         summary.update(latency_stats(reqs))
     summary.update(server_summary(before, after))
     summary["client_cpu_pct"] = client_cpu
+    summary["window_start_epoch"], summary["window_end_epoch"] = epoch0, epoch1
     raw = {"makespans_ms": makespans, "requests": [compact(r, wall0) for r in reqs]}
     return summary, raw
 
@@ -356,6 +359,7 @@ async def run_closed(client, args, rng) -> tuple[dict, dict]:
     summary.update(server_summary(before, after))
     summary["client_cpu_pct"] = max(cpus)           # 가장 바쁜 프로세스 기준 (병목 판단)
     summary["client_cpu_pcts"] = cpus
+    summary["window_start_epoch"], summary["window_end_epoch"] = W0, W1   # 서버 monitor 기록과 맞추는 기준
     raw = {"requests": [compact(r, 0.0) for r in counted]}
     return summary, raw
 
