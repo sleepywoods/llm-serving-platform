@@ -4,6 +4,7 @@
 mode single: 요청을 1개씩 순서대로 (형식 확인용, 저장 안 함)
 mode burst:  B개를 한꺼번에 보내 makespan 측정 (모드 A 고정 배치와 비교: E2, E3)
 mode closed: 동시 요청 N개를 유지하며 정상 상태 구간의 처리량·지연 측정 (E4)
+closed --procs P: 작업자를 프로세스 P개에 나눔 (이벤트 루프 1개 = 코어 1개 한계 회피)
 burst/closed 결과는 <out-dir>/vllm_*.json (원본) + <out-dir>/vllm_summary.csv (한 줄 요약)에 저장.
 
 클라이언트는 GPU 서버와 다른 기계에서 돌 수 있으므로 torch / nvidia-smi에 의존하지 않는다.
@@ -233,24 +234,25 @@ async def run_burst(client, args, rng) -> tuple[dict, dict]:
     return summary, raw
 
 
-async def run_closed(client, args, rng) -> tuple[dict, dict]:
-    """동시 요청 수 N을 계속 유지한다 (closed-loop). 작업자 N개가 각자 '보내고 → 끝나면 바로 다음'을 반복.
+LIMITS = httpx.Limits(max_connections=256, max_keepalive_connections=256)  # 동시 요청이 많아도 새 연결을 맺지 않도록
+TIMEOUT = httpx.Timeout(300.0)
 
-    시간축:  |-- warmup_s --|======== measure_s ========|-- drain --|
-                ramp-up        측정 구간 [w0, w1]            counted 요청이 끝날 때까지 부하 유지
-    - 지연 통계: 측정 구간 안에서 '시작한' 요청만 (counted)
-    - 처리량: 측정 구간 안에 '도착한' 토큰 수 / 구간 길이
-    - drain 동안에도 작업자는 계속 요청을 보낸다 (집계 제외). 그래야 counted 요청의 꼬리도 N 부하에서 끝난다.
+
+async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) -> dict:
+    """작업자 n_workers개가 '보내고 → 끝나면 바로 다음'을 반복한다 (프로세스 하나 몫).
+
+    W0, W1은 측정 구간 경계(epoch 초, time.time()). 프로세스마다 perf_counter의 기준점이 달라도
+    되도록 epoch 시각을 받아 이 프로세스의 perf_counter로 바꿔 쓴다.
     """
-    N = args.concurrency
-    t0 = time.perf_counter()
-    w0, w1 = t0 + args.warmup_s, t0 + args.warmup_s + args.measure_s
+    offset = time.perf_counter() - time.time()
+    w0, w1 = W0 + offset, W1 + offset
+    rng = random.Random(seed)            # 프로세스마다 다른 seed → 프롬프트가 겹치지 않음
     counted, all_results = [], []
-    pending_counted = 0          # 측정 구간에서 시작했지만 아직 안 끝난 요청 수
+    pending_counted = 0                  # 측정 구간에서 시작했지만 아직 안 끝난 요청 수
     errors = 0
-    marks = {}                   # 구간 경계에서 찍은 서버 /metrics, 클라이언트 CPU 시간
+    marks = {}
 
-    async def worker():
+    async def worker(client):
         nonlocal pending_counted, errors
         while True:
             now = time.perf_counter()
@@ -275,27 +277,86 @@ async def run_closed(client, args, rng) -> tuple[dict, dict]:
                 if in_window:
                     pending_counted -= 1
 
-    async def marker():
-        """구간 시작·끝에 서버 /metrics와 클라이언트 CPU 시간을 기록.
-        서버 평균은 '그 사이에 끝난 요청'의 평균이라 counted 집합과 완전히 같지는 않다 (근사)."""
+    async def cpu_marker():
+        """측정 구간 동안 이 프로세스가 쓴 CPU 시간 / 경과 시간."""
         await asyncio.sleep(max(0.0, w0 - time.perf_counter()))
-        marks["before"], marks["cpu0"], marks["wall0"] = await scrape(client, args.base), time.process_time(), time.perf_counter()
+        marks["cpu0"], marks["wall0"] = time.process_time(), time.perf_counter()
         await asyncio.sleep(max(0.0, w1 - time.perf_counter()))
-        marks["after"], marks["cpu1"], marks["wall1"] = await scrape(client, args.base), time.process_time(), time.perf_counter()
+        marks["cpu1"], marks["wall1"] = time.process_time(), time.perf_counter()
 
-    await asyncio.gather(marker(), *(worker() for _ in range(N)))
-    t_end = time.perf_counter()
+    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS) as client:
+        await asyncio.gather(cpu_marker(), *(worker(client) for _ in range(n_workers)))
 
-    win = w1 - w0
+    # 처리량용: 구간 안에 도착한 토큰 (어느 요청 것이든). chunks는 커서 부모에게 넘기지 않는다
     tokens_in_win = sum(k for r in all_results for t, k in r["chunks"] if w0 <= t <= w1)
-    summary = {"load": N, "errors": errors,
-               "tok_s": tokens_in_win / win, "req_s": len(counted) / win,
-               "drain_s": t_end - w1}
+    slim = []
+    for r in counted:
+        r = {k: v for k, v in r.items() if k != "chunks"}
+        r["t_send"] -= w0                # 측정 구간 시작 기준 상대 시각 (프로세스 간 비교 가능)
+        slim.append(r)
+    return {"counted": slim, "tokens_in_win": tokens_in_win, "errors": errors,
+            "cpu_pct": (marks["cpu1"] - marks["cpu0"]) / (marks["wall1"] - marks["wall0"]) * 100,
+            "end_epoch": time.time()}
+
+
+def _closed_child(args, n_workers: int, seed: int, W0: float, W1: float) -> dict:
+    """자식 프로세스 진입점 (최상위 함수여야 spawn 방식에서 pickle로 전달 가능)."""
+    return asyncio.run(closed_group(args, n_workers, seed, W0, W1))
+
+
+def split(n: int, parts: int) -> list[int]:
+    """작업자 n개를 프로세스 parts개에 최대한 고르게 나눈다. 예: split(64, 3) = [22, 21, 21]"""
+    return [n // parts + (1 if i < n % parts else 0) for i in range(parts)]
+
+
+async def run_closed(client, args, rng) -> tuple[dict, dict]:
+    """동시 요청 수 N을 계속 유지한다 (closed-loop).
+
+    시간축:  |-- warmup_s --|======== measure_s ========|-- drain --|
+                ramp-up        측정 구간 [W0, W1]            counted 요청이 끝날 때까지 부하 유지
+    - 지연 통계: 측정 구간 안에서 '시작한' 요청만 (counted)
+    - 처리량: 측정 구간 안에 '도착한' 토큰 수 / 구간 길이
+    - --procs P: 작업자 N개를 프로세스 P개에 나눈다. 이벤트 루프 1개(코어 1개)가 클라이언트 병목이 되는 것을 막기 위함.
+      drain은 프로세스별로 자기 counted가 끝날 때까지라서, 먼저 끝난 프로세스만큼 꼬리 부하가 약간 줄어든다 (drain은 1~2초).
+    """
+    N, P = args.concurrency, max(1, min(args.procs, args.concurrency))
+    spawn_margin = 3.0 if P > 1 else 0.0           # 자식 프로세스 시작(import) 시간. warmup에 더해 둔다
+    W0 = time.time() + spawn_margin + args.warmup_s
+    W1 = W0 + args.measure_s
+    seeds = [args.seed * 1000 + i for i in range(P)]
+
+    async def server_marker():
+        """구간 시작·끝에 서버 /metrics. 서버 평균은 '그 사이 끝난 요청' 기준이라 counted와 완전히 같지는 않다 (근사)."""
+        await asyncio.sleep(max(0.0, W0 - time.time()))
+        before = await scrape(client, args.base)
+        await asyncio.sleep(max(0.0, W1 - time.time()))
+        return before, await scrape(client, args.base)
+
+    if P == 1:
+        marker = asyncio.create_task(server_marker())
+        groups = [await closed_group(args, N, seeds[0], W0, W1)]
+    else:
+        import concurrent.futures
+        import multiprocessing
+        loop = asyncio.get_running_loop()
+        with concurrent.futures.ProcessPoolExecutor(max_workers=P, mp_context=multiprocessing.get_context("spawn")) as ex:
+            futs = [loop.run_in_executor(ex, _closed_child, args, n, sd, W0, W1) for n, sd in zip(split(N, P), seeds)]
+            marker = asyncio.create_task(server_marker())
+            groups = await asyncio.gather(*futs)
+    before, after = await marker
+
+    counted = [r for g in groups for r in g["counted"]]
+    cpus = [g["cpu_pct"] for g in groups]
+    summary = {"load": N, "procs": P, "errors": sum(g["errors"] for g in groups),
+               "tok_s": sum(g["tokens_in_win"] for g in groups) / args.measure_s,
+               "req_s": len(counted) / args.measure_s,
+               "drain_s": max(g["end_epoch"] for g in groups) - W1}
     if counted:
         summary.update(latency_stats(counted))
-    summary.update(server_summary(marks["before"], marks["after"]))
-    summary["client_cpu_pct"] = (marks["cpu1"] - marks["cpu0"]) / (marks["wall1"] - marks["wall0"]) * 100
-    raw = {"requests": [compact(r, t0) for r in counted]}
+    summary.update(server_summary(before, after))
+    summary["client_cpu_pct"] = max(cpus)           # 가장 바쁜 프로세스 기준 (병목 판단)
+    summary["client_cpu_pcts"] = cpus
+    raw = {"requests": [compact(r, 0.0) for r in counted]}
     return summary, raw
 
 
@@ -312,7 +373,7 @@ def print_summary(args, s: dict) -> None:
         print(f"  makespan median {s['makespan_median']:8.1f} p90 {s['makespan_p90']:8.1f} "
               f"min {s['makespan_min']:8.1f} max {s['makespan_max']:8.1f} ms | CV {s['cv']:.1f}%")
     else:
-        print(f"closed N={s['load']} warmup {args.warmup_s:.0f}s measure {args.measure_s:.0f}s "
+        print(f"closed N={s['load']} procs {s['procs']} warmup {args.warmup_s:.0f}s measure {args.measure_s:.0f}s "
               f"(drain {s['drain_s']:.1f}s) | errors {s['errors']}")
     print(f"  처리량 {s['tok_s']:,.0f} tok/s | {s['req_s']:.2f} req/s | 요청 {s.get('n_requests', 0)}개")
     if not s.get("n_requests"):
@@ -322,7 +383,9 @@ def print_summary(args, s: dict) -> None:
     print(f"  [평균 비교] TTFT client {s['ttft_mean']:7.2f} | server {g('server_ttft_mean'):7.2f} "
           f"(queue {g('server_queue_mean'):.2f}, prefill {g('server_prefill_mean'):.2f}, render {g('server_render_mean'):.2f}) ms")
     print(f"  [평균 비교] TPOT client {s['tpot_mean']:7.2f} | server {g('server_tpot_mean'):7.2f} ms")
-    print(f"  덩어리당 토큰 {s['tok_per_chunk']:.3f} | 클라이언트 CPU {s['client_cpu_pct']:.0f}% (코어 1개 = 100%)")
+    cpus = s.get("client_cpu_pcts") or [s["client_cpu_pct"]]
+    print(f"  덩어리당 토큰 {s['tok_per_chunk']:.3f} | 클라이언트 CPU 최대 {s['client_cpu_pct']:.0f}% "
+          f"(프로세스별 {', '.join(f'{c:.0f}' for c in cpus)}, 코어 1개 = 100%)")
 
 
 # ---------- 메타데이터 ----------
@@ -372,7 +435,7 @@ async def collect_meta(client, args) -> dict:
 CSV_KEYS = ["timestamp_utc", "server_label", "vllm", "model", "mode", "load", "n_requests", "errors",
             "tok_s", "req_s", "makespan_median", "cv",
             "ttft_p50", "ttft_p90", "ttft_p99", "tpot_p50", "tpot_p90", "tpot_p99",
-            "itl_p50", "itl_p99", "e2e_p50", "e2e_p99",
+            "itl_p50", "itl_p99", "e2e_p50", "e2e_p99", "procs",
             "ttft_mean", "server_ttft_mean", "server_queue_mean", "server_prefill_mean",
             "tpot_mean", "server_tpot_mean", "tok_per_chunk", "client_cpu_pct", "file"]
 
@@ -417,6 +480,7 @@ async def main() -> None:
     ap.add_argument("--concurrency", type=int, default=1, help="closed: 유지할 동시 요청 수 N")
     ap.add_argument("--warmup-s", type=float, default=10, help="closed: 집계하지 않는 시작 구간(초)")
     ap.add_argument("--measure-s", type=float, default=60, help="closed: 측정 구간 길이(초)")
+    ap.add_argument("--procs", type=int, default=1, help="closed: 클라이언트 프로세스 수 (작업자 N개를 나눠 맡음)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out-dir", default="results/raw")
     ap.add_argument("--server-label", default=None, help="결과 구분용 이름 (예: g6.xlarge, local-4060)")
@@ -425,9 +489,7 @@ async def main() -> None:
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    # 연결 풀: 기본값(keepalive 20)보다 동시 요청이 많아도 새 연결을 맺지 않도록 넉넉히
-    limits = httpx.Limits(max_connections=256, max_keepalive_connections=256)
-    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0), limits=limits) as client:
+    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS) as client:
         waited = await wait_ready(client, args.base)
         print(f"ready (waited {waited:.1f}s)")
         if args.mode == "single":
