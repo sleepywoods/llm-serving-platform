@@ -1,0 +1,450 @@
+"""모드 B 클라이언트: vLLM OpenAI 호환 서버에 스트리밍 요청을 보내고
+토큰 도착 시각으로 TTFT / ITL / TPOT / E2E를 잰다.
+
+mode single: 요청을 1개씩 순서대로 (형식 확인용, 저장 안 함)
+mode burst:  B개를 한꺼번에 보내 makespan 측정 (모드 A 고정 배치와 비교: E2, E3)
+mode closed: 동시 요청 N개를 유지하며 정상 상태 구간의 처리량·지연 측정 (E4)
+burst/closed 결과는 <out-dir>/vllm_*.json (원본) + <out-dir>/vllm_summary.csv (한 줄 요약)에 저장.
+
+클라이언트는 GPU 서버와 다른 기계에서 돌 수 있으므로 torch / nvidia-smi에 의존하지 않는다.
+GPU 쪽 정보(인스턴스, GPU, 드라이버, 어텐션 백엔드, 서버 인자)는 --server-meta JSON으로 받아 합친다.
+
+예:
+    python loadtest/vllm_client.py --model skmbkang/tinystories-gpt2-30m-sft --n 5
+    python loadtest/vllm_client.py --model skmbkang/tinystories-gpt2-30m-sft --mode burst --batch 8
+    python loadtest/vllm_client.py --model skmbkang/tinystories-gpt2-30m-sft --mode closed --concurrency 16
+"""
+import argparse
+import asyncio
+import csv
+import datetime
+import json
+import os
+import platform
+import random
+import statistics
+import time
+import urllib.request
+from pathlib import Path
+
+import httpx
+
+EOT_ID = 50256  # GPT-2 <|endoftext|>. 프롬프트에 넣지 않는다
+
+
+def make_prompt(rng: random.Random, n: int) -> list[int]:
+    """요청마다 다른 무작위 토큰 ID (0 ~ 50255, EOT 제외).
+    같은 프롬프트를 반복하지 않으므로 prefix 재사용이 일어날 수 없다."""
+    return [rng.randrange(EOT_ID) for _ in range(n)]
+
+
+async def wait_ready(client: httpx.AsyncClient, base: str, timeout_s: float = 600) -> float:
+    """/health가 200을 줄 때까지 기다린다. 기다린 시간(초)을 돌려준다."""
+    t0 = time.perf_counter()
+    while True:
+        try:
+            r = await client.get(f"{base}/health")
+            if r.status_code == 200:
+                return time.perf_counter() - t0
+        except httpx.TransportError:
+            pass  # 아직 포트가 안 열림 (connection refused)
+        if time.perf_counter() - t0 > timeout_s:
+            raise TimeoutError("server not ready")
+        await asyncio.sleep(1)
+
+
+async def one_request(client: httpx.AsyncClient, base: str, model: str,
+                      prompt: list[int], max_tokens: int) -> dict:
+    body = {
+        "model": model,
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "temperature": 0,          # greedy: 모드 A(do_sample=False)와 같은 조건
+        "ignore_eos": True,        # EOS가 나와도 max_tokens까지 생성 (모드 A의 min_new_tokens)
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "return_token_ids": True,  # 덩어리마다 토큰 수를 정확히 세기 위해
+    }
+    chunks = []          # (도착 시각, 이 덩어리의 토큰 수)
+    usage, finish = None, None
+
+    t_send = time.perf_counter()
+    async with client.stream("POST", f"{base}/v1/completions", json=body) as resp:
+        resp.raise_for_status()
+        async for line in resp.aiter_lines():
+            if not line.startswith("data: "):
+                continue                      # SSE의 빈 줄
+            data = line[len("data: "):]
+            if data == "[DONE]":
+                break
+            t = time.perf_counter()           # 파싱 전에 시각부터 기록
+            msg = json.loads(data)
+            if not msg["choices"]:            # usage만 담긴 마지막 덩어리: 토큰 아님 → ITL에서 제외
+                usage = msg.get("usage")
+                continue
+            ch = msg["choices"][0]
+            ids = ch.get("token_ids")
+            chunks.append((t, len(ids) if ids else 1))
+            finish = ch.get("finish_reason") or finish
+
+    times = [t for t, _ in chunks]
+    n_out = sum(k for _, k in chunks)
+    ttft = times[0] - t_send
+    e2e = times[-1] - t_send
+    return {
+        "ttft_ms": ttft * 1e3,
+        "e2e_ms": e2e * 1e3,
+        # TPOT: 첫 토큰 이후 토큰당 평균 시간
+        "tpot_ms": (e2e - ttft) / (n_out - 1) * 1e3 if n_out > 1 else float("nan"),
+        # ITL: 덩어리 사이 간격 하나하나 (덩어리가 여러 토큰이면 그 간격이 토큰 여러 개 몫)
+        "itl_ms": [(b - a) * 1e3 for a, b in zip(times, times[1:])],
+        "n_chunks": len(chunks),
+        "n_out": n_out,
+        "t_send": t_send,       # perf_counter 기준 절대 시각 (closed-loop 구간 판정용)
+        "chunks": chunks,       # [(도착 시각, 토큰 수)] (구간 안 토큰 처리량 계산용)
+        "usage": usage,
+        "finish": finish,
+    }
+
+
+def pct(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(round(q / 100 * (len(xs) - 1))))]
+
+
+# 서버 /metrics의 히스토그램 중 비교에 쓸 것 (vLLM 0.35.0에서 이름 확인)
+SERVER_HISTS = {
+    "ttft": "vllm:time_to_first_token_seconds",
+    "queue": "vllm:request_queue_time_seconds",       # 대기열에서 기다린 시간
+    "prefill": "vllm:request_prefill_time_seconds",   # 스케줄된 뒤 첫 토큰까지
+    "render": "vllm:request_render_duration_seconds",  # API 서버의 요청 전처리
+    "tpot": "vllm:request_time_per_output_token_seconds",
+}
+
+
+async def scrape(client: httpx.AsyncClient, base: str) -> dict:
+    """히스토그램의 누적 _sum, _count를 읽는다. 측정 전후 차이 = 그 구간 요청들의 합계."""
+    text = (await client.get(f"{base}/metrics")).text
+    out = {}
+    for line in text.splitlines():
+        for key, name in SERVER_HISTS.items():
+            for suffix in ("_sum", "_count"):
+                if line.startswith(name + suffix + "{"):
+                    out[key + suffix] = out.get(key + suffix, 0.0) + float(line.rsplit(" ", 1)[1])
+    return out
+
+
+def server_means_ms(before: dict, after: dict) -> dict:
+    """구간 평균(ms) = (after_sum - before_sum) / (after_count - before_count)."""
+    res = {}
+    for key in SERVER_HISTS:
+        n = after.get(key + "_count", 0) - before.get(key + "_count", 0)
+        if n > 0:
+            res[key] = (after[key + "_sum"] - before[key + "_sum"]) / n * 1e3
+    return res
+
+
+def check(r: dict, output_len: int) -> bool:
+    """조건 검증: 출력이 정확히 output_len 토큰이고 길이 제한으로 끝났는가."""
+    u = r["usage"] or {}
+    return r["n_out"] == output_len and u.get("completion_tokens") == output_len and r["finish"] == "length"
+
+
+async def run_single(client, args, rng) -> None:
+    """요청을 1개씩 순서대로 보낸다 (구현 2단계와 같음)."""
+    for i in range(args.n):
+        r = await one_request(client, args.base, args.model, make_prompt(rng, args.input_len), args.output_len)
+        itl = r["itl_ms"]
+        print(f"[{i}] TTFT {r['ttft_ms']:7.2f} ms | TPOT {r['tpot_ms']:6.2f} ms | "
+              f"ITL p50 {statistics.median(itl):6.2f} p99 {pct(itl, 99):6.2f} max {max(itl):6.2f} ms | "
+              f"E2E {r['e2e_ms']:8.1f} ms | chunks {r['n_chunks']} tokens {r['n_out']} | "
+              f"usage {r['usage']} | finish {r['finish']}")
+
+
+async def burst_once(client, args, rng) -> tuple[float, list, int]:
+    """서로 다른 프롬프트 B개를 한꺼번에 보내고 마지막 요청이 끝날 때까지의 시간(makespan)을 잰다.
+    모드 A의 "배치 B개 generate() 1회"에 대응한다."""
+    prompts = [make_prompt(rng, args.input_len) for _ in range(args.batch)]
+    t0 = time.perf_counter()
+    results = await asyncio.gather(
+        *(one_request(client, args.base, args.model, p, args.output_len) for p in prompts),
+        return_exceptions=True,          # 한 요청이 실패해도 나머지 결과는 받는다
+    )
+    makespan_ms = (time.perf_counter() - t0) * 1e3
+    ok = [r for r in results if isinstance(r, dict) and check(r, args.output_len)]
+    return makespan_ms, ok, len(results) - len(ok)
+
+
+def latency_stats(reqs: list[dict]) -> dict:
+    """요청별 결과 → 지연 백분위 + 평균(서버 /metrics와 비교용) + 덩어리당 토큰 수."""
+    ttft = [r["ttft_ms"] for r in reqs]
+    tpot = [r["tpot_ms"] for r in reqs]
+    e2e = [r["e2e_ms"] for r in reqs]
+    itl = [x for r in reqs for x in r["itl_ms"]]
+    out = {"n_requests": len(reqs)}
+    for name, xs in (("ttft", ttft), ("tpot", tpot), ("itl", itl), ("e2e", e2e)):
+        for q in (50, 90, 99):
+            out[f"{name}_p{q}"] = pct(xs, q)
+    out["ttft_mean"] = statistics.mean(ttft)
+    out["tpot_mean"] = statistics.mean(tpot)
+    # 1.0이면 덩어리마다 토큰 1개. 커지면 서버가 토큰을 묶어 보내는 중 (API 서버가 못 따라감)
+    out["tok_per_chunk"] = sum(r["n_out"] for r in reqs) / sum(r["n_chunks"] for r in reqs)
+    return out
+
+
+def compact(r: dict, t_ref: float) -> dict:
+    """JSON 원본에 남길 요청별 값 (ITL 전체 목록은 너무 커서 요약만)."""
+    itl = r["itl_ms"]
+    return {"t_send_s": round(r["t_send"] - t_ref, 4), "ttft_ms": round(r["ttft_ms"], 3),
+            "tpot_ms": round(r["tpot_ms"], 4), "e2e_ms": round(r["e2e_ms"], 2),
+            "n_out": r["n_out"], "n_chunks": r["n_chunks"],
+            "itl_p50_ms": round(statistics.median(itl), 3), "itl_max_ms": round(max(itl), 3)}
+
+
+async def run_burst(client, args, rng) -> tuple[dict, dict]:
+    for i in range(args.warmup):        # 버리는 실행: 연결 수립, 첫 실행 경로 초기화
+        await burst_once(client, args, rng)
+
+    before = await scrape(client, args.base)
+    cpu0, wall0 = time.process_time(), time.perf_counter()
+    makespans, reqs, errors = [], [], 0
+    for i in range(args.repeat):
+        ms, ok, err = await burst_once(client, args, rng)
+        makespans.append(ms)
+        reqs.extend(ok)
+        errors += err
+    client_cpu = (time.process_time() - cpu0) / (time.perf_counter() - wall0) * 100
+    after = await scrape(client, args.base)
+
+    med = statistics.median(makespans)
+    summary = {
+        "load": args.batch, "errors": errors,
+        "makespan_median": med, "makespan_p90": pct(makespans, 90),
+        "makespan_min": min(makespans), "makespan_max": max(makespans),
+        "cv": statistics.stdev(makespans) / statistics.mean(makespans) * 100 if len(makespans) > 1 else 0.0,
+        "tok_s": args.batch * args.output_len / (med / 1e3),
+        "req_s": args.batch / (med / 1e3),
+    }
+    if reqs:
+        summary.update(latency_stats(reqs))
+    summary.update(server_summary(before, after))
+    summary["client_cpu_pct"] = client_cpu
+    raw = {"makespans_ms": makespans, "requests": [compact(r, wall0) for r in reqs]}
+    return summary, raw
+
+
+async def run_closed(client, args, rng) -> tuple[dict, dict]:
+    """동시 요청 수 N을 계속 유지한다 (closed-loop). 작업자 N개가 각자 '보내고 → 끝나면 바로 다음'을 반복.
+
+    시간축:  |-- warmup_s --|======== measure_s ========|-- drain --|
+                ramp-up        측정 구간 [w0, w1]            counted 요청이 끝날 때까지 부하 유지
+    - 지연 통계: 측정 구간 안에서 '시작한' 요청만 (counted)
+    - 처리량: 측정 구간 안에 '도착한' 토큰 수 / 구간 길이
+    - drain 동안에도 작업자는 계속 요청을 보낸다 (집계 제외). 그래야 counted 요청의 꼬리도 N 부하에서 끝난다.
+    """
+    N = args.concurrency
+    t0 = time.perf_counter()
+    w0, w1 = t0 + args.warmup_s, t0 + args.warmup_s + args.measure_s
+    counted, all_results = [], []
+    pending_counted = 0          # 측정 구간에서 시작했지만 아직 안 끝난 요청 수
+    errors = 0
+    marks = {}                   # 구간 경계에서 찍은 서버 /metrics, 클라이언트 CPU 시간
+
+    async def worker():
+        nonlocal pending_counted, errors
+        while True:
+            now = time.perf_counter()
+            if now > w1 and pending_counted == 0:
+                return                                   # 측정 구간이 끝났고 꼬리도 다 끝남
+            in_window = w0 <= now <= w1
+            if in_window:
+                pending_counted += 1
+            try:
+                r = await one_request(client, args.base, args.model,
+                                      make_prompt(rng, args.input_len), args.output_len)
+                all_results.append(r)
+                if in_window:
+                    if check(r, args.output_len):
+                        counted.append(r)
+                    else:
+                        errors += 1
+            except Exception:
+                if in_window:
+                    errors += 1
+            finally:
+                if in_window:
+                    pending_counted -= 1
+
+    async def marker():
+        """구간 시작·끝에 서버 /metrics와 클라이언트 CPU 시간을 기록.
+        서버 평균은 '그 사이에 끝난 요청'의 평균이라 counted 집합과 완전히 같지는 않다 (근사)."""
+        await asyncio.sleep(max(0.0, w0 - time.perf_counter()))
+        marks["before"], marks["cpu0"], marks["wall0"] = await scrape(client, args.base), time.process_time(), time.perf_counter()
+        await asyncio.sleep(max(0.0, w1 - time.perf_counter()))
+        marks["after"], marks["cpu1"], marks["wall1"] = await scrape(client, args.base), time.process_time(), time.perf_counter()
+
+    await asyncio.gather(marker(), *(worker() for _ in range(N)))
+    t_end = time.perf_counter()
+
+    win = w1 - w0
+    tokens_in_win = sum(k for r in all_results for t, k in r["chunks"] if w0 <= t <= w1)
+    summary = {"load": N, "errors": errors,
+               "tok_s": tokens_in_win / win, "req_s": len(counted) / win,
+               "drain_s": t_end - w1}
+    if counted:
+        summary.update(latency_stats(counted))
+    summary.update(server_summary(marks["before"], marks["after"]))
+    summary["client_cpu_pct"] = (marks["cpu1"] - marks["cpu0"]) / (marks["wall1"] - marks["wall0"]) * 100
+    raw = {"requests": [compact(r, t0) for r in counted]}
+    return summary, raw
+
+
+def server_summary(before: dict, after: dict) -> dict:
+    sm = server_means_ms(before, after)
+    return {f"server_{k}_mean": sm.get(k) for k in SERVER_HISTS}
+
+
+def print_summary(args, s: dict) -> None:
+    nan = float("nan")
+    g = lambda k: s.get(k) if s.get(k) is not None else nan
+    if args.mode == "burst":
+        print(f"burst B={s['load']} warmup={args.warmup} repeat={args.repeat} | errors {s['errors']}")
+        print(f"  makespan median {s['makespan_median']:8.1f} p90 {s['makespan_p90']:8.1f} "
+              f"min {s['makespan_min']:8.1f} max {s['makespan_max']:8.1f} ms | CV {s['cv']:.1f}%")
+    else:
+        print(f"closed N={s['load']} warmup {args.warmup_s:.0f}s measure {args.measure_s:.0f}s "
+              f"(drain {s['drain_s']:.1f}s) | errors {s['errors']}")
+    print(f"  처리량 {s['tok_s']:,.0f} tok/s | {s['req_s']:.2f} req/s | 요청 {s.get('n_requests', 0)}개")
+    if not s.get("n_requests"):
+        return
+    for name, unit in (("ttft", "ms"), ("tpot", "ms"), ("itl", "ms"), ("e2e", "ms")):
+        print(f"  {name.upper():4} p50 {s[name + '_p50']:8.2f} p90 {s[name + '_p90']:8.2f} p99 {s[name + '_p99']:8.2f} {unit}")
+    print(f"  [평균 비교] TTFT client {s['ttft_mean']:7.2f} | server {g('server_ttft_mean'):7.2f} "
+          f"(queue {g('server_queue_mean'):.2f}, prefill {g('server_prefill_mean'):.2f}, render {g('server_render_mean'):.2f}) ms")
+    print(f"  [평균 비교] TPOT client {s['tpot_mean']:7.2f} | server {g('server_tpot_mean'):7.2f} ms")
+    print(f"  덩어리당 토큰 {s['tok_per_chunk']:.3f} | 클라이언트 CPU {s['client_cpu_pct']:.0f}% (코어 1개 = 100%)")
+
+
+# ---------- 메타데이터 ----------
+
+def cpu_name() -> str:
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except FileNotFoundError:
+        pass
+    return platform.processor()
+
+
+def ec2_instance_type():
+    """IMDSv2로 인스턴스 타입 조회 (hf_generate.py와 같은 방식). 토큰은 출력·저장하지 않는다."""
+    base = "http://169.254.169.254/latest"
+    try:
+        req = urllib.request.Request(f"{base}/api/token", method="PUT",
+                                     headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"})
+        token = urllib.request.urlopen(req, timeout=0.5).read().decode()
+        req = urllib.request.Request(f"{base}/meta-data/instance-type",
+                                     headers={"X-aws-ec2-metadata-token": token})
+        return urllib.request.urlopen(req, timeout=0.5).read().decode()
+    except Exception:
+        return None   # 로컬이면 실패가 정상
+
+
+async def collect_meta(client, args) -> dict:
+    version = (await client.get(f"{args.base}/version")).json().get("version")
+    models = (await client.get(f"{args.base}/v1/models")).json()["data"]
+    served = next((m for m in models if m["id"] == args.model), {})
+    server = {"vllm": version, "max_model_len": served.get("max_model_len")}
+    if args.server_meta:   # GPU 서버에서 따로 모은 정보 (GPU, 드라이버, 인스턴스, 어텐션 백엔드, 서버 인자)
+        server.update(json.loads(Path(args.server_meta).read_text(encoding="utf-8")))
+    return {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+        "client": {"instance_type": ec2_instance_type(), "cpu": cpu_name(), "cpu_count": os.cpu_count(),
+                   "python": platform.python_version(), "httpx": httpx.__version__, "os": platform.platform()},
+        "server": server,
+    }
+
+
+# ---------- 저장 ----------
+
+CSV_KEYS = ["timestamp_utc", "server_label", "vllm", "model", "mode", "load", "n_requests", "errors",
+            "tok_s", "req_s", "makespan_median", "cv",
+            "ttft_p50", "ttft_p90", "ttft_p99", "tpot_p50", "tpot_p90", "tpot_p99",
+            "itl_p50", "itl_p99", "e2e_p50", "e2e_p99",
+            "ttft_mean", "server_ttft_mean", "server_queue_mean", "server_prefill_mean",
+            "tpot_mean", "server_tpot_mean", "tok_per_chunk", "client_cpu_pct", "file"]
+
+
+def save(args, meta, summary, raw) -> Path:
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tag = f"vllm_{args.model.split('/')[-1]}_{args.mode}{summary['load']}_{meta['timestamp_utc']}"
+    record = {"meta": meta, "config": vars(args), "summary": summary, **raw}
+    (out_dir / f"{tag}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+
+    flat = {**summary, "timestamp_utc": meta["timestamp_utc"], "server_label": args.server_label,
+            "vllm": meta["server"]["vllm"], "model": args.model, "mode": args.mode, "file": f"{tag}.json"}
+    row = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in ((k, flat.get(k)) for k in CSV_KEYS)}
+    csv_path = out_dir / "vllm_summary.csv"
+    if csv_path.exists():
+        # 열 구성이 바뀌었으면 기존 파일을 옆으로 옮기고 새로 시작 (원본 JSON에서 언제든 재생성 가능)
+        with csv_path.open(encoding="utf-8") as f:
+            header = f.readline().strip().split(",")
+        if header != CSV_KEYS:
+            csv_path.rename(out_dir / f"vllm_summary_old_{meta['timestamp_utc']}.csv")
+    is_new = not csv_path.exists()
+    with csv_path.open("a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_KEYS)
+        if is_new:
+            w.writeheader()
+        w.writerow(row)
+    return out_dir / f"{tag}.json"
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://localhost:8000")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--mode", choices=["single", "burst", "closed"], default="single")
+    ap.add_argument("--input-len", type=int, default=128)
+    ap.add_argument("--output-len", type=int, default=128)
+    ap.add_argument("--n", type=int, default=5, help="single: 순서대로 보낼 요청 수")
+    ap.add_argument("--batch", type=int, default=1, help="burst: 한꺼번에 보낼 요청 수 B")
+    ap.add_argument("--warmup", type=int, default=5, help="burst: 버리는 반복 수 (모드 A와 같음)")
+    ap.add_argument("--repeat", type=int, default=30, help="burst: 측정 반복 수 (모드 A와 같음)")
+    ap.add_argument("--concurrency", type=int, default=1, help="closed: 유지할 동시 요청 수 N")
+    ap.add_argument("--warmup-s", type=float, default=10, help="closed: 집계하지 않는 시작 구간(초)")
+    ap.add_argument("--measure-s", type=float, default=60, help="closed: 측정 구간 길이(초)")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out-dir", default="results/raw")
+    ap.add_argument("--server-label", default=None, help="결과 구분용 이름 (예: g6.xlarge, local-4060)")
+    ap.add_argument("--server-meta", default=None, help="GPU 서버에서 모은 메타데이터 JSON 파일")
+    ap.add_argument("--no-save", action="store_true")
+    args = ap.parse_args()
+
+    rng = random.Random(args.seed)
+    # 연결 풀: 기본값(keepalive 20)보다 동시 요청이 많아도 새 연결을 맺지 않도록 넉넉히
+    limits = httpx.Limits(max_connections=256, max_keepalive_connections=256)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0), limits=limits) as client:
+        waited = await wait_ready(client, args.base)
+        print(f"ready (waited {waited:.1f}s)")
+        if args.mode == "single":
+            await run_single(client, args, rng)
+            return
+        meta = await collect_meta(client, args)
+        summary, raw = await (run_burst if args.mode == "burst" else run_closed)(client, args, rng)
+        print_summary(args, summary)
+        if summary["errors"]:
+            print(f"WARNING: errors {summary['errors']}")
+        if args.mode == "burst" and summary["cv"] > 10:
+            print(f"WARNING: CV {summary['cv']:.1f}% > 10%")
+        if summary.get("client_cpu_pct", 0) > 80:
+            print("WARNING: 클라이언트 CPU > 80% → 클라이언트가 병목일 수 있음")
+        if not args.no_save:
+            print(f"saved: {save(args, meta, summary, raw)}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B vLLM)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B vLLM 클라이언트 로컬 검증 완료 → EC2 준비)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -79,6 +79,11 @@ AWS: 본 계정 G&VT 온디맨드 할당량 0 → 8 요청이 처음에 거절�
 7-2 E1/E2 분석 (2026-12-10): analysis/e1_e2.py. MAPE 전체 20.8% (보정 전도 20.8%), sft30m 제외 15.4% (보정 전 26.7%), 검증 Qwen 13.3% vs 미검증 gpt2 23.3%. E2 시간·비용 순위 모두 예측 top-2 = 12/12, 비용 최저는 12조건 모두 g4dn. 상세: docs/experiments/e1/analysis.md
 배운 점: 보정은 보정 전이 정확했던 모델(sft30m, Qwen)에서 오차를 키우고 과소였던 모델(gpt2-medium/xl)에서 줄임 → 특정 모델을 빼는 대신 "보정 필요 여부를 구분 못 함"으로 기술. MAPE가 커도 인스턴스 간 오차 차이 < 실제 성능 차이면 순위는 유지됨. CPU 병목 부하에서는 가장 싼 GPU(T4)가 비용 1등
 결정: 7-5 필터는 CloudGPUFit top-2 (모드 B vLLM에서 재확인). 남은 위험: vLLM은 병목이 GPU로 이동 가능, 표본 범위, 범위 밖 모델 표시 없음, SLO 미반영
+7-2 모드 B 로컬 개발 (2026-12-11): vLLM v0.35.0 고정(T4 지원, CUDA 13.2 = R595, E1 AMI 재사용), loadtest/vllm_client.py (burst/closed, 서버 /metrics 비교, 덩어리당 토큰, 클라이언트 CPU). 상세: docs/experiments/7-2_vllm_client_local.md
+결과(노트북): sft30m b1 HF 961 → vLLM 약 210 ms(4.6배), b32는 1.8~2.2배. closed N 1 → 64에서 TTFT 20배·TPOT 2.2배(TTFT가 먼저 무너짐), N=64는 토큰 묶음 전송(덩어리당 1.88)과 클라이언트 CPU 94%
+교차 검증: vllm bench serve와 같은 위치(컨테이너 안)에서 ±10% 안. Windows 클라이언트는 포트 포워딩 CPU 비용으로 서버 TPOT 자체가 1.71 → 2.29 ms (처리량 −26~33%)
+배운 점: 측정 도구도 측정 대상의 일부(클라이언트 위치만 바꿔 처리량 48% 차이). 서버 /metrics와 나란히 보면 '늦게 읽음'과 '실제로 느림'을 구분. vLLM은 커널 제출 병목 대신 요청·토큰 단위 서빙 처리가 새 CPU 병목
+결정: temperature 0(모드 A greedy와 맞춤), prefix caching 끔, 클라이언트는 별도 인스턴스 + 다중 프로세스 옵션 추가 후 EC2
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치
