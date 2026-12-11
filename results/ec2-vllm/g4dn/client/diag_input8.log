@@ -1,0 +1,12 @@
+ready (waited 0.0s)
+burst B=32 warmup=5 repeat=30 | errors 0
+  makespan median   1503.8 p90   1507.2 min   1496.8 max   1526.0 ms | CV 0.3%
+  처리량 2,724 tok/s | 21.28 req/s | 요청 960개
+  TTFT p50    70.89 p90    73.98 p99    91.08 ms
+  TPOT p50    11.20 p90    11.23 p99    11.25 ms
+  ITL  p50    11.57 p90    14.21 p99    16.71 ms
+  E2E  p50  1494.15 p90  1497.61 p99  1517.28 ms
+  [평균 비교] TTFT client   71.77 | server   46.95 (queue 0.09, prefill 17.40, render 5.08) ms
+  [평균 비교] TPOT client   11.19 | server   11.17 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 28% (프로세스별 28, 코어 1개 = 100%)
+saved: results/diag/vllm_gpt2-medium_burst32_20261211T162951Z.json

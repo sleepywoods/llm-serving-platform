@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B vLLM 클라이언트 로컬 검증 완료 → EC2 준비)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B 로컬 검증 → EC2 g4dn 완료, g6·g5·g6e 남음)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -84,6 +84,11 @@ AWS: 본 계정 G&VT 온디맨드 할당량 0 → 8 요청이 처음에 거절�
 교차 검증: vllm bench serve와 같은 위치(컨테이너 안)에서 ±10% 안. Windows 클라이언트는 포트 포워딩 CPU 비용으로 서버 TPOT 자체가 1.71 → 2.29 ms (처리량 −26~33%)
 배운 점: 측정 도구도 측정 대상의 일부(클라이언트 위치만 바꿔 처리량 48% 차이). 서버 /metrics와 나란히 보면 '늦게 읽음'과 '실제로 느림'을 구분. vLLM은 커널 제출 병목 대신 요청·토큰 단위 서빙 처리가 새 CPU 병목
 결정: temperature 0(모드 A greedy와 맞춤), prefix caching 끔, 클라이언트는 별도 인스턴스 + 다중 프로세스 옵션 추가 후 EC2
+7-2 모드 B EC2 g4dn (2026-12-11): 클라이언트 c7i.xlarge($0.1785/h, 같은 서브넷, /health 왕복 1 ms), loadtest/serve_vllm.sh + vllm_sweep.py. 4모델 × 9조건 오류 0, 약 $1.1. 상세: docs/experiments/vllm/g4dn.md
+결과: E3 b1 2.3~4.4배 → b32 0.94~1.85배 (gpt2-xl b32는 vLLM이 HF보다 6% 느림). N=64 처리량 sft30m 13,558 / gpt2-medium 1,724 / gpt2-xl 524 / Qwen 1,679 tok/s. T4는 TRITON_ATTN
+원인: sft30m은 API 서버 CPU 99%(덩어리당 1.20, 클라-서버 TTFT 54 ms). 큰 모델은 GPU 100%, 문맥 길이만 바꾼 진단에서 B=32 스텝의 약 70%가 어텐션(대역폭 한계의 약 7배 느림). 요청당 TPOT 증가가 토큰당 KV 크기에 비례(xl/medium 3.2배 vs KV 3.1배), Qwen GQA로 gpt2-xl 대비 처리량 3.2배
+배운 점: 큰 배치 비용은 파라미터 수보다 토큰당 KV 크기가 정함. GPU util 98%는 커널 효율을 말해 주지 않음. EngineCore CPU는 항상 100%(busy loop)라 병목 지표 아님. 가중치만 고려한 내 예상(N=64 0.64배)은 틀림(0.13배)
+결정: 구조 지식(KV 바이트)은 최종 결정이 아니라 CloudGPUFit 필터가 후보를 잘못 버리지 않게 하는 데 사용. CloudGPUFit 개선은 7단계 마무리 후 별도 복사본에서. 다음: g6(FLASH vs TRITON 통제 조건)
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치
