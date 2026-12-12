@@ -1,0 +1,32 @@
+{
+  "timestamp_epoch": 1797053849.1801274,
+  "instance_type": "g6.xlarge",
+  "cpu": "AMD EPYC 7R13 Processor",
+  "cpu_count": 4,
+  "gpu": "NVIDIA L4",
+  "driver": "595.112.13",
+  "gpu_memory": "23034 MiB",
+  "os": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43",
+  "image": "vllm/vllm-openai:v0.35.0",
+  "server_args": [
+    "serve",
+    "Qwen/Qwen2.5-1.5B",
+    "--dtype",
+    "float16",
+    "--max-model-len",
+    "256",
+    "--no-enable-prefix-caching"
+  ],
+  "attention_backend": "FLASH_ATTN",
+  "flash_attn_version": "2",
+  "kv_cache_tokens": "620,544",
+  "max_concurrency": "2424.00",
+  "kv_cache_gib": "18.33",
+  "model_load_s": "28.149920",
+  "graph_capture_s": "4",
+  "engine_init_s": "30.14",
+  "torch_threads": "1",
+  "non_default_args": "{'model_tag': 'Qwen/Qwen2.5-1.5B', 'model': 'Qwen/Qwen2.5-1.5B', 'dtype': 'float16', 'max_model_len': 256, 'enable_prefix_caching': False}",
+  "vllm": "0.35.0",
+  "ready_s": 98.8
+}

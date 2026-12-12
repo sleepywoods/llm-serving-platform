@@ -1,0 +1,125 @@
+9 conditions: burst1, burst8, burst32, closed1, closed4, closed8, closed16, closed32, closed64
+예상: closed 약 8분 + burst (모델 크기에 따라 1~5분)
+
+[1/9] burst 1
+ready (waited 0.0s)
+burst B=1 warmup=5 repeat=30 | errors 0
+  makespan median    189.0 p90    195.1 min    180.1 max    196.1 ms | CV 2.1%
+  처리량 677 tok/s | 5.29 req/s | 요청 30개
+  TTFT p50     9.67 p90    10.07 p99    10.37 ms
+  TPOT p50     1.40 p90     1.46 p99     1.46 ms
+  ITL  p50     1.41 p90     1.57 p99     1.73 ms
+  E2E  p50   188.44 p90   194.65 p99   195.60 ms
+  [평균 비교] TTFT client    9.66 | server    6.91 (queue 0.01, prefill 5.30, render 0.14) ms
+  [평균 비교] TPOT client    1.41 | server    1.41 ms
+  덩어리당 토큰 1.007 | 클라이언트 CPU 최대 16% (프로세스별 16, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_burst1_20261212T060234Z.json
+
+[2/9] burst 8
+ready (waited 0.0s)
+burst B=8 warmup=5 repeat=30 | errors 0
+  makespan median    230.8 p90    243.3 min    216.3 max    261.2 ms | CV 4.0%
+  처리량 4,438 tok/s | 34.67 req/s | 요청 240개
+  TTFT p50    22.39 p90    23.61 p99    24.44 ms
+  TPOT p50     1.63 p90     1.72 p99     1.86 ms
+  ITL  p50     1.61 p90     1.94 p99     2.26 ms
+  E2E  p50   228.76 p90   241.98 p99   259.09 ms
+  [평균 비교] TTFT client   22.33 | server   15.29 (queue 0.02, prefill 7.52, render 1.29) ms
+  [평균 비교] TPOT client    1.64 | server    1.64 ms
+  덩어리당 토큰 1.006 | 클라이언트 CPU 최대 37% (프로세스별 37, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_burst8_20261212T060241Z.json
+
+[3/9] burst 32
+ready (waited 0.0s)
+burst B=32 warmup=5 repeat=30 | errors 0
+  makespan median    345.2 p90    357.8 min    329.7 max    366.3 ms | CV 2.4%
+  처리량 11,865 tok/s | 92.70 req/s | 요청 960개
+  TTFT p50    53.51 p90    58.36 p99    74.05 ms
+  TPOT p50     2.22 p90     2.28 p99     2.37 ms
+  ITL  p50     2.26 p90     2.69 p99     4.46 ms
+  E2E  p50   336.04 p90   349.15 p99   357.88 ms
+  [평균 비교] TTFT client   54.53 | server   31.78 (queue 2.17, prefill 11.03, render 4.38) ms
+  [평균 비교] TPOT client    2.22 | server    2.19 ms
+  덩어리당 토큰 1.059 | 클라이언트 CPU 최대 88% (프로세스별 88, 코어 1개 = 100%)
+WARNING: 클라이언트 CPU > 80% → 클라이언트가 병목일 수 있음
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_burst32_20261212T060249Z.json
+
+[4/9] closed 1
+ready (waited 0.0s)
+closed N=1 procs 1 warmup 10s measure 60s (drain 0.1s) | errors 0
+  처리량 683 tok/s | 5.33 req/s | 요청 320개
+  TTFT p50     9.58 p90    10.13 p99    10.40 ms
+  TPOT p50     1.39 p90     1.44 p99     1.48 ms
+  ITL  p50     1.40 p90     1.58 p99     1.76 ms
+  E2E  p50   186.77 p90   192.15 p99   197.54 ms
+  [평균 비교] TTFT client    9.62 | server    6.85 (queue 0.01, prefill 5.28, render 0.14) ms
+  [평균 비교] TPOT client    1.40 | server    1.40 ms
+  덩어리당 토큰 1.007 | 클라이언트 CPU 최대 16% (프로세스별 16, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed1_20261212T060302Z.json
+
+[5/9] closed 4
+ready (waited 0.0s)
+closed N=4 procs 1 warmup 10s measure 60s (drain 0.3s) | errors 0
+  처리량 2,428 tok/s | 19.00 req/s | 요청 1140개
+  TTFT p50    16.11 p90    17.08 p99    18.03 ms
+  TPOT p50     1.51 p90     1.62 p99     1.68 ms
+  ITL  p50     1.51 p90     1.77 p99     2.09 ms
+  E2E  p50   208.41 p90   222.44 p99   230.81 ms
+  [평균 비교] TTFT client   16.18 | server   11.76 (queue 0.01, prefill 6.16, render 1.04) ms
+  [평균 비교] TPOT client    1.53 | server    1.52 ms
+  덩어리당 토큰 1.006 | 클라이언트 CPU 최대 26% (프로세스별 26, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed4_20261212T060412Z.json
+
+[6/9] closed 8
+ready (waited 0.0s)
+closed N=8 procs 1 warmup 10s measure 60s (drain 0.3s) | errors 0
+  처리량 4,365 tok/s | 34.08 req/s | 요청 2045개
+  TTFT p50    19.98 p90    23.17 p99    26.44 ms
+  TPOT p50     1.68 p90     1.77 p99     1.90 ms
+  ITL  p50     1.62 p90     2.00 p99     4.14 ms
+  E2E  p50   232.29 p90   244.15 p99   260.86 ms
+  [평균 비교] TTFT client   19.35 | server   13.01 (queue 0.01, prefill 7.68, render 1.25) ms
+  [평균 비교] TPOT client    1.69 | server    1.68 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 40% (프로세스별 40, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed8_20261212T060523Z.json
+
+[7/9] closed 16
+ready (waited 0.0s)
+closed N=16 procs 1 warmup 10s measure 60s (drain 0.5s) | errors 0
+  처리량 7,296 tok/s | 56.92 req/s | 요청 3415개
+  TTFT p50    27.27 p90    33.74 p99    38.22 ms
+  TPOT p50     1.98 p90     2.11 p99     2.31 ms
+  ITL  p50     1.84 p90     2.42 p99     5.01 ms
+  E2E  p50   277.69 p90   294.50 p99   319.89 ms
+  [평균 비교] TTFT client   26.88 | server   16.25 (queue 0.02, prefill 8.60, render 2.41) ms
+  [평균 비교] TPOT client    1.99 | server    1.98 ms
+  덩어리당 토큰 1.001 | 클라이언트 CPU 최대 63% (프로세스별 63, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed16_20261212T060633Z.json
+
+[8/9] closed 32
+ready (waited 0.0s)
+closed N=32 procs 2 warmup 10s measure 60s (drain 0.5s) | errors 0
+  처리량 12,238 tok/s | 95.47 req/s | 요청 5728개
+  TTFT p50    46.95 p90    51.83 p99    58.89 ms
+  TPOT p50     2.25 p90     2.34 p99     2.45 ms
+  ITL  p50     2.27 p90     2.85 p99     5.75 ms
+  E2E  p50   332.15 p90   343.98 p99   357.62 ms
+  [평균 비교] TTFT client   46.89 | server   29.79 (queue 0.05, prefill 12.48, render 8.60) ms
+  [평균 비교] TPOT client    2.25 | server    2.21 ms
+  덩어리당 토큰 1.080 | 클라이언트 CPU 최대 52% (프로세스별 52, 52, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed32_20261212T060744Z.json
+
+[9/9] closed 64
+ready (waited 0.0s)
+closed N=64 procs 4 warmup 10s measure 60s (drain 0.8s) | errors 0
+  처리량 18,237 tok/s | 142.93 req/s | 요청 8576개
+  TTFT p50    83.53 p90   105.74 p99   116.92 ms
+  TPOT p50     2.86 p90     3.02 p99     3.13 ms
+  ITL  p50     5.28 p90     6.53 p99    11.35 ms
+  E2E  p50   446.81 p90   457.20 p99   475.03 ms
+  [평균 비교] TTFT client   85.04 | server   38.27 (queue 0.02, prefill 15.14, render 11.39) ms
+  [평균 비교] TPOT client    2.85 | server    2.79 ms
+  덩어리당 토큰 1.948 | 클라이언트 CPU 최대 34% (프로세스별 34, 34, 34, 34, 코어 1개 = 100%)
+saved: results/triton/vllm_tinystories-gpt2-30m-sft_closed64_20261212T060858Z.json
+
+done in 7.7 min, log: results/triton/vllm_sweep_tinystories-gpt2-30m-sft_20261212T060234Z.jsonl

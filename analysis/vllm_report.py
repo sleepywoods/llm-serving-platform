@@ -1,6 +1,7 @@
 """모드 B (vLLM) 결과 정리: GPU 한 종의 클라이언트 결과 + 서버 monitor를 측정 구간으로 붙이고, 모드 A(HF)와 비교.
 
   python analysis/vllm_report.py g4dn
+  python analysis/vllm_report.py g6 triton      # 통제 조건: client/triton, server_meta_*_triton.json
 입력:  results/ec2-vllm/<gpu>/client/raw/vllm_*.json   (클라이언트 결과, summary에 window_start/end_epoch)
        results/ec2-vllm/<gpu>/server/raw/server_monitor.jsonl, server_meta_*.json
        results/ec2/<gpu>/summary.csv                    (모드 A, transformers 4.45.1 행만)
@@ -49,12 +50,14 @@ def load_hf(gpu):
 
 def main():
     gpu = sys.argv[1] if len(sys.argv) > 1 else "g4dn"
+    sub = sys.argv[2] if len(sys.argv) > 2 else "raw"          # client/<sub>
+    suffix = "" if sub == "raw" else f"_{sub}"                  # 메타·출력 파일 접미사
     base = ROOT / "results" / "ec2-vllm" / gpu
     mon = load_monitor(base / "server" / "raw" / "server_monitor.jsonl")
     hf = load_hf(gpu)
 
     rows = []
-    for f in sorted((base / "client" / "raw").glob("vllm_*.json")):
+    for f in sorted((base / "client" / sub).glob("vllm_*.json")):
         d = json.load(open(f, encoding="utf-8"))
         s, cfg = d["summary"], d["config"]
         model = cfg["model"].split("/")[-1]
@@ -70,7 +73,7 @@ def main():
     order = {m: i for i, m in enumerate(MODELS)}
     rows.sort(key=lambda r: (order.get(r["model"], 99), r["mode"] != "burst", r["load"]))
 
-    out = base / "joined.csv"
+    out = base / f"joined{suffix}.csv"
     with open(out, "w", newline="", encoding="utf-8") as fh:
         wr = csv.DictWriter(fh, fieldnames=list(rows[0]))
         wr.writeheader()
@@ -81,7 +84,7 @@ def main():
     print("| 모델 | 백엔드 | KV 토큰 | 최대 동시 | 준비 s | 엔진 초기화 s |")
     print("|---|---|---|---|---|---|")
     for m in MODELS:
-        p = base / "server" / "raw" / f"server_meta_{m}.json"
+        p = base / "server" / "raw" / f"server_meta_{m}{suffix}.json"
         if p.exists():
             md = json.load(open(p, encoding="utf-8"))
             print(f"| {SHORT[m]} | {md.get('attention_backend')} | {md.get('kv_cache_tokens')} | {md.get('max_concurrency')} "
