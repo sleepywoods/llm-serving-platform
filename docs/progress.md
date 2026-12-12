@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B 로컬 검증 → 7-2 완료, 7-3 진행 중: Terraform·측정 도구·로컬 사전 실험 완료 → EC2 실측 대기)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B 로컬 검증 → 7-2 완료, 7-3 진행 중: g4dn E5·E6·E7 완료 → g5·g6e 추가 측정 대기)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -109,6 +109,12 @@ E2 최종 (analysis/vllm_e2.py): vLLM 기준 시간 top-2 12/12 유지, 비용 t
 7-3 준비 (2026-12-12): 로컬 CLI는 aws login 임시 자격 증명(프로필 llm-platform, default에는 예전 프로젝트 장기 키가 있어 분리). infra/single-server(Terraform: ALB·타깃 그룹·보안 그룹, allowed_account_ids), loadtest/disruption_probe.py(E6·E7), e5_startup.py(E5). 상세: docs/experiments/7-3/plan.md
 로컬 사전 실험: v0.35.0은 엔진 준비 후에야 포트를 엶(/health 200 = 처리 가능). 지표 이름 확정(vllm:num_requests_waiting 등). E7: --shutdown-timeout 기본 0이면 진행 중 16개 모두 실패 + 30초 멈춤 후 SIGKILL, 25면 16개 모두 성공·4.7초 정상 종료. 단 종료 중 새 요청은 실패 → 로드밸런서가 먼저 끊어야 함
 배운 점: 타깃 1개면 ALB fail-open이라 레디니스 효과가 안 보임 → 한 GPU에 서버 2개. internet-facing ALB에는 같은 VPC 클라이언트도 공인 IP로 들어옴 → 보안 그룹 참조 대신 공인 IP/32
+7-3 EC2 g4dn (2026-12-12): EC2 시작·종료를 Claude가 CLI로(확인 후, 태그 한정) 시작. E5·E6·E7·클라이언트 교차 확인, 약 $1.4. 상세: docs/experiments/7-3/g4dn.md
+E5: 새 노드 432초 중 이미지 pull 296초(36 GB). 캐시가 다 있어도 72~87초(CUDA Graph 녹화 등 엔진 준비 43~53초). gpt2-xl 모델 다운로드 72초 → 캐시 7초
+E6: 레디니스 없음(항상-200 헬스체크)이면 재시작 약 101초 동안 요청 50% 실패(502 2,605), 있으면 약 12초 동안 6%(255)
+E7: 기본 shutdown-timeout 0 → 진행 중 요청 실패 + 30초 멈춤 + SIGKILL. timeout 25만 → 진행 중은 지키지만 종료 중 새 요청 실패. 등록 해제 → 35초 대기 → stop → 5,097개 중 실패 0
+배운 점: 정상 종료는 서버 설정이 아니라 순서(로드밸런서에서 먼저 빼기 → 대기 → SIGTERM)가 핵심 = k8s preStop + grace period. 컨테이너 클라이언트는 EC2에서도 ±2% 안
+막혔던 점: Git Bash가 /dev/sda1, /를 Windows 경로로 바꿈 → MSYS_NO_PATHCONV=1. ssh로 띄운 백그라운드 프로세스가 ssh를 붙잡아 사건 시점이 밀림 → 서브셸 전체의 입출력을 분리
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치

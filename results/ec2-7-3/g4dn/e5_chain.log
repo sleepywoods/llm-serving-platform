@@ -1,0 +1,62 @@
++ for m in skmbkang/tinystories-gpt2-30m-sft openai-community/gpt2-xl
+++ basename skmbkang/tinystories-gpt2-30m-sft
++ s=tinystories-gpt2-30m-sft
++ python3 loadtest/e5_startup.py --model skmbkang/tinystories-gpt2-30m-sft --state image_only --out results/raw/e5_g4dn_tinystories-gpt2-30m-sft_image_only.json
+{
+ "pull": 0.53,
+ "boot": 10.73,
+ "pre_engine": 20.89,
+ "model_load": 1.44,
+ "compile": 5.13,
+ "engine_rest": 47.21,
+ "api_up": 0.75,
+ "health": 0.6,
+ "run_to_ready": 83.37,
+ "total_incl_pull": 83.91
+}
++ python3 loadtest/e5_startup.py --model skmbkang/tinystories-gpt2-30m-sft --state warm --out results/raw/e5_g4dn_tinystories-gpt2-30m-sft_warm.json
+{
+ "pull": 0.53,
+ "boot": 11.59,
+ "pre_engine": 11.68,
+ "model_load": 2.16,
+ "compile": null,
+ "engine_rest": 43.13,
+ "api_up": 0.76,
+ "health": 0.48,
+ "run_to_ready": 71.51,
+ "total_incl_pull": 72.04
+}
++ for m in skmbkang/tinystories-gpt2-30m-sft openai-community/gpt2-xl
+++ basename openai-community/gpt2-xl
++ s=gpt2-xl
++ python3 loadtest/e5_startup.py --model openai-community/gpt2-xl --state image_only --out results/raw/e5_g4dn_gpt2-xl_image_only.json
+{
+ "pull": 0.53,
+ "boot": 10.9,
+ "pre_engine": 20.57,
+ "model_load": 72.31,
+ "compile": 14.57,
+ "engine_rest": 69.04,
+ "api_up": 1.18,
+ "health": 0.68,
+ "run_to_ready": 176.37,
+ "total_incl_pull": 176.9
+}
++ python3 loadtest/e5_startup.py --model openai-community/gpt2-xl --state warm --out results/raw/e5_g4dn_gpt2-xl_warm.json
+{
+ "pull": 0.54,
+ "boot": 12.46,
+ "pre_engine": 11.31,
+ "model_load": 7.13,
+ "compile": null,
+ "engine_rest": 52.61,
+ "api_up": 0.8,
+ "health": 0.52,
+ "run_to_ready": 86.61,
+ "total_incl_pull": 87.16
+}
++ docker rm -f vllm
+vllm
++ echo CHAIN_DONE
+CHAIN_DONE
