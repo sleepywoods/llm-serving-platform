@@ -41,3 +41,20 @@ variable "private_subnet_cidrs" {
   type        = list(string)
   default     = ["10.0.32.0/19", "10.0.64.0/19", "10.0.96.0/19"]
 }
+
+variable "kubernetes_version" {
+  description = "표준 지원 버전으로 (지원 종료 후 클러스터 요금 $0.10 → $0.60/h). 1.37 표준 지원 ~2027-12-01"
+  type        = string
+  default     = "1.37"
+}
+
+variable "api_allowed_cidrs" {
+  description = "EKS API 서버 공개 주소에 접속을 허용할 IP (내 PC). terraform.tfvars에"
+  type        = list(string)
+}
+
+variable "system_instance_type" {
+  description = "CPU 노드. m7i-flex.large(2 vCPU, 8 GiB, $0.0958/h): t3.large($0.0832)보다 약간 비싸지만 CPU 크레딧 소진·추가 과금이 없음"
+  type        = string
+  default     = "m7i-flex.large"
+}
