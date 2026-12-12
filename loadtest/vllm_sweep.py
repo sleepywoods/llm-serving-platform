@@ -31,6 +31,8 @@ def parse_args():
     p.add_argument("--server-label", default=None)
     p.add_argument("--server-meta", default=None)
     p.add_argument("--out-dir", default="results/raw")
+    p.add_argument("--input-len", type=int, default=128, help="7-3 길이 시나리오: 512")
+    p.add_argument("--output-len", type=int, default=128, help="7-3 길이 시나리오: 256")
     p.add_argument("--dry-run", action="store_true")
     return p.parse_args()
 
@@ -53,7 +55,8 @@ def main():
     if args.dry_run:
         return
 
-    common = ["--model", args.model, "--base", args.base, "--out-dir", args.out_dir]
+    common = ["--model", args.model, "--base", args.base, "--out-dir", args.out_dir,
+              "--input-len", str(args.input_len), "--output-len", str(args.output_len)]
     if args.server_label:
         common += ["--server-label", args.server_label]
     if args.server_meta:

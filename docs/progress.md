@@ -1,6 +1,6 @@
 # 진행 기록
 
-## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B 로컬 검증 → 7-2 완료(모드 A/B, E1~E4, SLO, 클라이언트 컨테이너) → 다음 7-3, 추가 측정 N=128·256·Qwen 512/256)
+## 현재 단계: 7. 서빙 플랫폼 (7-1 완료, 7-2 진행 중: 모드 A 완료(E1/E2 분석) → 모드 B 로컬 검증 → 7-2 완료, 7-3 진행 중: Terraform·측정 도구·로컬 사전 실험 완료 → EC2 실측 대기)
 
 ## 확정된 결정
 - 환경: RTX 4060 Laptop (8GB), Windows + VS Code
@@ -106,6 +106,9 @@ E2 최종 (analysis/vllm_e2.py): vLLM 기준 시간 top-2 12/12 유지, 비용 t
 배운 점: 트래픽은 동시 요청 수가 아니라 초당 요청 수로 받아야 함(리틀의 법칙, 요청당 시간이 GPU마다 다름). 측정 상한 N=64 때문에 강한 GPU의 N*가 잘림 → 7-3에서 N=128·256 추가
 7-2 클라이언트 컨테이너화 (2026-12-12): loadtest/Dockerfile.client (python:3.11-slim + httpx, 210 MB, 비root). 노트북 vLLM으로 bridge vs 서버 네트워크 공유 2라운드 → 차이가 라운드 간 잡음(약 10%) 안, 클라이언트 TPOT = 서버 TPOT. 상세: docs/experiments/7-2_client_container.md
 배운 점: 컨테이너화로 바뀌는 것 — 네트워크 경로(NAT), IMDSv2 hop limit(인스턴스 메타데이터), os.cpu_count는 limit이 아닌 호스트 코어 수. 노트북은 작은 차이를 판별 못 하므로 최종 교차 확인은 7-3 EC2에서
+7-3 준비 (2026-12-12): 로컬 CLI는 aws login 임시 자격 증명(프로필 llm-platform, default에는 예전 프로젝트 장기 키가 있어 분리). infra/single-server(Terraform: ALB·타깃 그룹·보안 그룹, allowed_account_ids), loadtest/disruption_probe.py(E6·E7), e5_startup.py(E5). 상세: docs/experiments/7-3/plan.md
+로컬 사전 실험: v0.35.0은 엔진 준비 후에야 포트를 엶(/health 200 = 처리 가능). 지표 이름 확정(vllm:num_requests_waiting 등). E7: --shutdown-timeout 기본 0이면 진행 중 16개 모두 실패 + 30초 멈춤 후 SIGKILL, 25면 16개 모두 성공·4.7초 정상 종료. 단 종료 중 새 요청은 실패 → 로드밸런서가 먼저 끊어야 함
+배운 점: 타깃 1개면 ALB fail-open이라 레디니스 효과가 안 보임 → 한 GPU에 서버 2개. internet-facing ALB에는 같은 VPC 클라이언트도 공인 IP로 들어옴 → 보안 그룹 참조 대신 공인 IP/32
 
 ### 0. 환경 세팅 (진행 중) - 2026-10-04 ~ 2026-10-06
 - 설정: venv 격리, torch 2.14.1+cu130, numpy 설치
