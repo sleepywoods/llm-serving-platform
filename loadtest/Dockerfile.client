@@ -1,0 +1,37 @@
+# 모드 B 측정 클라이언트 컨테이너 (vLLM OpenAI 호환 서버에 동시 요청 스윕)
+#
+# 모드 A 이미지(loadtest/Dockerfile, torch 포함 수 GB)와 분리한 이유:
+#   - 클라이언트는 GPU도 torch도 쓰지 않는다. 외부 의존성은 httpx 하나 (프롬프트는 무작위 토큰 ID 리스트라 토크나이저도 불필요)
+#   - 7-5 파이프라인에서 CPU 노드에 가볍게 띄우는 Job으로 쓰기 위함
+#
+# 빌드 (저장소 루트에서):
+#   docker build -f loadtest/Dockerfile.client -t loadtest-client:dev .
+# 실행 예 (결과는 호스트의 ./results/raw로):
+#   docker run --rm --network host -v "$PWD/results:/app/results" loadtest-client:dev \
+#       --model skmbkang/tinystories-gpt2-30m-sft --base http://<서버>:8000 --server-label g4dn.xlarge
+#
+# 네트워크: --network host 권장. 기본 bridge는 NAT를 한 번 더 거치고,
+#   EC2에서는 IMDSv2 hop limit(기본 1) 때문에 인스턴스 종류 메타데이터를 못 읽을 수 있다 (결과에 null로 남음)
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+# PYTHONUNBUFFERED: 진행 표시가 docker logs에 바로 찍히게
+# PIP_NO_CACHE_DIR: pip 다운로드 캐시를 이미지에 남기지 않음
+
+# 1층: 의존성 (거의 안 바뀜 → 먼저). EC2에서 쓴 버전과 같게 고정
+ARG HTTPX_VERSION=0.28.1
+RUN pip install httpx==${HTTPX_VERSION}
+
+# 2층: 측정 코드 (자주 바뀜 → 마지막). 클라이언트에 필요한 두 파일만 복사
+WORKDIR /app
+COPY loadtest/vllm_client.py loadtest/vllm_sweep.py loadtest/
+
+# root가 아닌 사용자로 실행. 결과 디렉터리는 이 사용자가 쓸 수 있게 미리 만든다
+RUN useradd --create-home --uid 10001 bench \
+    && mkdir -p /app/results/raw && chown -R bench:bench /app/results
+USER bench
+
+# vllm_sweep.py가 조건마다 vllm_client.py를 별도 프로세스로 실행한다 (같은 loadtest/ 안에서 찾음)
+ENTRYPOINT ["python", "loadtest/vllm_sweep.py"]
+CMD ["--help"]
