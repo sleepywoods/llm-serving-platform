@@ -1,0 +1,124 @@
+9 conditions: burst1, burst8, burst32, closed1, closed4, closed8, closed16, closed32, closed64
+예상: closed 약 8분 + burst (모델 크기에 따라 1~5분)
+
+[1/9] burst 1
+ready (waited 0.0s)
+burst B=1 warmup=5 repeat=30 | errors 0
+  makespan median   1003.6 p90   1003.8 min   1002.8 max   1004.2 ms | CV 0.0%
+  처리량 128 tok/s | 1.00 req/s | 요청 30개
+  TTFT p50    16.45 p90    16.88 p99    18.16 ms
+  TPOT p50     7.77 p90     7.77 p99     7.77 ms
+  ITL  p50     7.77 p90     7.88 p99     8.10 ms
+  E2E  p50  1003.01 p90  1003.33 p99  1003.69 ms
+  [평균 비교] TTFT client   16.53 | server   13.63 (queue 0.02, prefill 11.95, render 0.13) ms
+  [평균 비교] TPOT client    7.77 | server    7.77 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 3% (프로세스별 3, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_burst1_20261212T072003Z.json
+
+[2/9] burst 8
+ready (waited 0.0s)
+burst B=8 warmup=5 repeat=30 | errors 0
+  makespan median   1115.5 p90   1115.9 min   1109.7 max   1123.3 ms | CV 0.2%
+  처리량 918 tok/s | 7.17 req/s | 요청 240개
+  TTFT p50    71.03 p90    71.93 p99    78.87 ms
+  TPOT p50     8.21 p90     8.42 p99     8.43 ms
+  ITL  p50     8.20 p90     8.36 p99     8.68 ms
+  E2E  p50  1112.97 p90  1113.94 p99  1121.08 ms
+  [평균 비교] TTFT client   66.54 | server   59.08 (queue 0.02, prefill 47.76, render 1.47) ms
+  [평균 비교] TPOT client    8.23 | server    8.23 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 10% (프로세스별 10, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_burst8_20261212T072038Z.json
+
+[3/9] burst 32
+ready (waited 0.0s)
+burst B=32 warmup=5 repeat=30 | errors 0
+  makespan median   1358.5 p90   1360.3 min   1345.7 max   1377.3 ms | CV 0.4%
+  처리량 3,015 tok/s | 23.56 req/s | 요청 960개
+  TTFT p50   184.90 p90   245.02 p99   260.46 ms
+  TPOT p50     9.06 p90     9.45 p99    10.03 ms
+  ITL  p50     8.74 p90     9.00 p99    10.39 ms
+  E2E  p50  1349.52 p90  1353.40 p99  1369.17 ms
+  [평균 비교] TTFT client  192.50 | server  169.44 (queue 7.29, prefill 138.34, render 4.55) ms
+  [평균 비교] TPOT client    9.10 | server    9.11 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 26% (프로세스별 26, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_burst32_20261212T072117Z.json
+
+[4/9] closed 1
+ready (waited 0.0s)
+closed N=1 procs 1 warmup 10s measure 60s (drain 0.3s) | errors 0
+  처리량 128 tok/s | 1.00 req/s | 요청 60개
+  TTFT p50    16.43 p90    16.72 p99    16.96 ms
+  TPOT p50     7.77 p90     7.77 p99     7.77 ms
+  ITL  p50     7.77 p90     7.88 p99     8.09 ms
+  E2E  p50  1003.03 p90  1003.39 p99  1003.63 ms
+  [평균 비교] TTFT client   16.45 | server   13.55 (queue 0.02, prefill 11.94, render 0.13) ms
+  [평균 비교] TPOT client    7.77 | server    7.77 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 3% (프로세스별 3, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed1_20261212T072205Z.json
+
+[5/9] closed 4
+ready (waited 0.0s)
+closed N=4 procs 1 warmup 10s measure 60s (drain 1.3s) | errors 0
+  처리량 482 tok/s | 3.73 req/s | 요청 224개
+  TTFT p50    38.20 p90    39.55 p99    40.31 ms
+  TPOT p50     8.06 p90     8.15 p99     8.16 ms
+  ITL  p50     8.06 p90     8.22 p99     8.54 ms
+  E2E  p50  1062.57 p90  1063.62 p99  1064.20 ms
+  [평균 비교] TTFT client   35.82 | server   31.98 (queue 0.02, prefill 25.56, render 0.57) ms
+  [평균 비교] TPOT client    8.09 | server    8.09 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 7% (프로세스별 7, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed4_20261212T072316Z.json
+
+[6/9] closed 8
+ready (waited 0.0s)
+closed N=8 procs 1 warmup 10s measure 60s (drain 1.2s) | errors 0
+  처리량 920 tok/s | 7.20 req/s | 요청 432개
+  TTFT p50    50.46 p90    65.59 p99    66.27 ms
+  TPOT p50     8.36 p90     8.51 p99     8.52 ms
+  ITL  p50     8.21 p90     8.39 p99    10.48 ms
+  E2E  p50  1111.78 p90  1112.54 p99  1113.94 ms
+  [평균 비교] TTFT client   50.71 | server   46.59 (queue 0.02, prefill 37.58, render 0.47) ms
+  [평균 비교] TPOT client    8.35 | server    8.36 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 10% (프로세스별 10, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed8_20261212T072427Z.json
+
+[7/9] closed 16
+ready (waited 0.0s)
+closed N=16 procs 1 warmup 10s measure 60s (drain 1.9s) | errors 0
+  처리량 1,741 tok/s | 13.60 req/s | 요청 816개
+  TTFT p50    70.22 p90    96.07 p99    97.19 ms
+  TPOT p50     8.70 p90     9.00 p99     9.01 ms
+  ITL  p50     8.33 p90     8.61 p99    22.01 ms
+  E2E  p50  1175.26 p90  1176.21 p99  1178.44 ms
+  [평균 비교] TTFT client   68.94 | server   62.49 (queue 0.02, prefill 51.53, render 0.97) ms
+  [평균 비교] TPOT client    8.71 | server    8.71 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 17% (프로세스별 17, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed16_20261212T072538Z.json
+
+[8/9] closed 32
+ready (waited 0.0s)
+closed N=32 procs 2 warmup 10s measure 60s (drain 2.1s) | errors 0
+  처리량 3,063 tok/s | 24.00 req/s | 요청 1440개
+  TTFT p50   110.19 p90   163.69 p99   180.96 ms
+  TPOT p50     9.65 p90    10.17 p99    10.26 ms
+  ITL  p50     8.75 p90     9.32 p99    24.92 ms
+  E2E  p50  1334.45 p90  1336.58 p99  1352.28 ms
+  [평균 비교] TTFT client  114.98 | server  104.04 (queue 0.03, prefill 76.33, render 2.47) ms
+  [평균 비교] TPOT client    9.61 | server    9.60 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 16% (프로세스별 16, 16, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed32_20261212T072650Z.json
+
+[9/9] closed 64
+ready (waited 0.0s)
+closed N=64 procs 4 warmup 10s measure 60s (drain 2.0s) | errors 0
+  처리량 5,027 tok/s | 39.47 req/s | 요청 2368개
+  TTFT p50   197.14 p90   271.00 p99   352.40 ms
+  TPOT p50    11.28 p90    12.33 p99    12.52 ms
+  ITL  p50     9.35 p90    10.44 p99    76.55 ms
+  E2E  p50  1628.40 p90  1637.26 p99  1695.51 ms
+  [평균 비교] TTFT client  186.48 | server  173.27 (queue 4.33, prefill 130.96, render 4.15) ms
+  [평균 비교] TPOT client   11.34 | server   11.34 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 16% (프로세스별 16, 16, 15, 14, 코어 1개 = 100%)
+saved: results/raw/vllm_Qwen2.5-1.5B_closed64_20261212T072806Z.json
+
+done in 9.3 min, log: results/raw/vllm_sweep_Qwen2.5-1.5B_20261212T072003Z.jsonl
