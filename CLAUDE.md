@@ -24,6 +24,7 @@
 
 ## 합의된 작업 방식
 - 7-2: 코드는 로컬 → GitHub(public) → EC2 `git pull`, 결과는 `scp`. 모드 A 4종 + 모드 B g4dn을 직접 실행해 익힌 뒤, g6부터는 **중간 방식**(2026-12-12 합의): 인스턴스 시작·종료는 내가 콘솔에서, SSH 접속·측정·결과 회수는 Claude가 (`.pem` 키, 저장소 밖).
+- 7-3부터(2026-12-12 합의): EC2 시작·종료도 Claude가 AWS CLI(`--profile llm-platform`)로 하되, 매번 종류·대수·시간당 비용을 말하고 내 확인을 받은 뒤 실행한다. 태그(`Project=llm-serving-platform`, `Stage=...`)로 대상을 한정하고, 종료도 태그로 찾은 인스턴스만.
 - 7-4 CI/CD: Push 방식(Actions → ECR → `helm upgrade`)으로 먼저 구성 → Argo CD(GitOps)로 전환하며 권한 범위·롤백 방식 비교 (E20).
 - 인증: 장기 키를 두지 않는다. Actions → AWS는 OIDC, 노드/파드 → AWS는 IAM Role(노드 Role, Pod Identity/IRSA), 비밀 값은 Secrets Manager.
 
@@ -42,7 +43,7 @@
 ## 안전 규칙
 - 비용이 드는 AWS 리소스 생성·삭제(`terraform apply/destroy`, EC2 시작, EKS 생성 등)는 실행 전에 무엇이 만들어지고 시간당 얼마인지 설명하고 내 확인을 받는다.
 - 실험이 끝나면 GPU 인스턴스와 클러스터를 정리하는 명령을 반드시 안내한다.
-- EC2·EKS 등 원격 환경의 명령은 기본적으로 내가 직접 실행한다. Claude는 실행할 명령과 그 의미, 예상 출력을 제시하고, 내가 붙여 넣은 결과를 해석한다. 예외: 7-2 반복 측정(중간 방식)은 내가 띄운 인스턴스에서 Claude가 SSH로 실행하되, 비용이 드는 리소스 생성·삭제는 하지 않는다.
+- EC2·EKS 등 원격 환경의 명령은 기본적으로 내가 직접 실행한다. Claude는 실행할 명령과 그 의미, 예상 출력을 제시하고, 내가 붙여 넣은 결과를 해석한다. 예외: 7-2 반복 측정(중간 방식)은 내가 띄운 인스턴스에서 Claude가 SSH로 실행하되, 비용이 드는 리소스 생성·삭제는 내 확인을 받은 경우에만 한다(7-3부터 EC2 시작·종료 포함).
 - 비밀 정보(HF 토큰, AWS 자격 증명, `.env`)는 코드나 git에 절대 넣지 않는다. 출력에 그대로 찍지도 않는다.
 - AWS Organizations, Control Tower, IAM Identity Center의 자격 증명 소스 변경은 하지 않는다. 크레딧이나 계정 구성에 영향을 줄 수 있다.
 - Terraform state 파일은 git에 올리지 않는다.
