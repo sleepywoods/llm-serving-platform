@@ -1,0 +1,16 @@
+output "vpc_id" {
+  value = aws_vpc.this.id
+}
+
+output "public_subnet_ids" {
+  value = aws_subnet.public[*].id
+}
+
+output "private_subnet_ids" {
+  value = aws_subnet.private[*].id
+}
+
+output "nat_public_ip" {
+  description = "노드가 밖으로 나갈 때 쓰는 공인 IP (외부 서비스 허용 목록에 쓸 수 있음)"
+  value       = aws_eip.nat.public_ip
+}
