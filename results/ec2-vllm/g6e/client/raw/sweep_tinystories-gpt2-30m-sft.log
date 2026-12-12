@@ -1,0 +1,125 @@
+9 conditions: burst1, burst8, burst32, closed1, closed4, closed8, closed16, closed32, closed64
+예상: closed 약 8분 + burst (모델 크기에 따라 1~5분)
+
+[1/9] burst 1
+ready (waited 0.0s)
+burst B=1 warmup=5 repeat=30 | errors 0
+  makespan median    177.8 p90    184.5 min    171.2 max    189.9 ms | CV 2.5%
+  처리량 720 tok/s | 5.62 req/s | 요청 30개
+  TTFT p50     8.08 p90     8.44 p99     8.60 ms
+  TPOT p50     1.33 p90     1.39 p99     1.43 ms
+  ITL  p50     1.35 p90     1.51 p99     1.67 ms
+  E2E  p50   177.10 p90   184.03 p99   189.46 ms
+  [평균 비교] TTFT client    8.09 | server    5.44 (queue 0.01, prefill 4.20, render 0.11) ms
+  [평균 비교] TPOT client    1.34 | server    1.34 ms
+  덩어리당 토큰 1.008 | 클라이언트 CPU 최대 17% (프로세스별 17, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_burst1_20261212T075840Z.json
+
+[2/9] burst 8
+ready (waited 0.0s)
+burst B=8 warmup=5 repeat=30 | errors 0
+  makespan median    226.9 p90    235.3 min    212.0 max    244.7 ms | CV 3.3%
+  처리량 4,513 tok/s | 35.26 req/s | 요청 240개
+  TTFT p50    19.84 p90    20.98 p99    28.60 ms
+  TPOT p50     1.61 p90     1.68 p99     1.77 ms
+  ITL  p50     1.60 p90     1.91 p99     2.18 ms
+  E2E  p50   224.61 p90   233.19 p99   242.63 ms
+  [평균 비교] TTFT client   19.86 | server   12.66 (queue 0.02, prefill 6.35, render 1.19) ms
+  [평균 비교] TPOT client    1.62 | server    1.61 ms
+  덩어리당 토큰 1.005 | 클라이언트 CPU 최대 39% (프로세스별 39, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_burst8_20261212T075847Z.json
+
+[3/9] burst 32
+ready (waited 0.0s)
+burst B=32 warmup=5 repeat=30 | errors 0
+  makespan median    334.6 p90    339.4 min    322.2 max    353.0 ms | CV 2.0%
+  처리량 12,240 tok/s | 95.63 req/s | 요청 960개
+  TTFT p50    49.24 p90    54.66 p99    67.61 ms
+  TPOT p50     2.17 p90     2.21 p99     2.23 ms
+  ITL  p50     2.24 p90     2.56 p99     4.13 ms
+  E2E  p50   324.82 p90   331.39 p99   343.37 ms
+  [평균 비교] TTFT client   50.30 | server   27.91 (queue 0.69, prefill 10.34, render 4.18) ms
+  [평균 비교] TPOT client    2.16 | server    2.13 ms
+  덩어리당 토큰 1.064 | 클라이언트 CPU 최대 91% (프로세스별 91, 코어 1개 = 100%)
+WARNING: 클라이언트 CPU > 80% → 클라이언트가 병목일 수 있음
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_burst32_20261212T075855Z.json
+
+[4/9] closed 1
+ready (waited 0.0s)
+closed N=1 procs 1 warmup 10s measure 60s (drain 0.1s) | errors 0
+  처리량 708 tok/s | 5.53 req/s | 요청 332개
+  TTFT p50     8.09 p90     8.65 p99     9.23 ms
+  TPOT p50     1.35 p90     1.42 p99     1.46 ms
+  ITL  p50     1.36 p90     1.53 p99     1.69 ms
+  E2E  p50   179.53 p90   188.54 p99   193.32 ms
+  [평균 비교] TTFT client    8.20 | server    5.49 (queue 0.01, prefill 4.23, render 0.12) ms
+  [평균 비교] TPOT client    1.36 | server    1.36 ms
+  덩어리당 토큰 1.008 | 클라이언트 CPU 최대 17% (프로세스별 17, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed1_20261212T075907Z.json
+
+[5/9] closed 4
+ready (waited 0.0s)
+closed N=4 procs 1 warmup 10s measure 60s (drain 0.2s) | errors 0
+  처리량 2,486 tok/s | 19.40 req/s | 요청 1164개
+  TTFT p50    13.97 p90    15.12 p99    16.34 ms
+  TPOT p50     1.49 p90     1.59 p99     1.68 ms
+  ITL  p50     1.49 p90     1.76 p99     2.08 ms
+  E2E  p50   203.13 p90   216.49 p99   228.09 ms
+  [평균 비교] TTFT client   14.04 | server    9.49 (queue 0.01, prefill 5.21, render 0.74) ms
+  [평균 비교] TPOT client    1.50 | server    1.50 ms
+  덩어리당 토큰 1.006 | 클라이언트 CPU 최대 26% (프로세스별 26, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed4_20261212T080017Z.json
+
+[6/9] closed 8
+ready (waited 0.0s)
+closed N=8 procs 1 warmup 10s measure 60s (drain 0.3s) | errors 0
+  처리량 4,485 tok/s | 34.98 req/s | 요청 2099개
+  TTFT p50    17.01 p90    20.31 p99    23.05 ms
+  TPOT p50     1.65 p90     1.73 p99     1.83 ms
+  ITL  p50     1.60 p90     1.98 p99     3.42 ms
+  E2E  p50   226.35 p90   237.19 p99   249.48 ms
+  [평균 비교] TTFT client   16.87 | server   10.99 (queue 0.01, prefill 6.47, render 0.98) ms
+  [평균 비교] TPOT client    1.66 | server    1.66 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 41% (프로세스별 41, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed8_20261212T080127Z.json
+
+[7/9] closed 16
+ready (waited 0.0s)
+closed N=16 procs 1 warmup 10s measure 60s (drain 0.6s) | errors 0
+  처리량 7,478 tok/s | 58.50 req/s | 요청 3510개
+  TTFT p50    20.73 p90    25.51 p99    30.94 ms
+  TPOT p50     1.97 p90     2.09 p99     2.23 ms
+  ITL  p50     1.82 p90     2.60 p99     4.37 ms
+  E2E  p50   270.94 p90   287.21 p99   305.18 ms
+  [평균 비교] TTFT client   21.17 | server   12.17 (queue 0.01, prefill 6.82, render 1.56) ms
+  [평균 비교] TPOT client    1.98 | server    1.98 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 65% (프로세스별 65, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed16_20261212T080238Z.json
+
+[8/9] closed 32
+ready (waited 0.0s)
+closed N=32 procs 2 warmup 10s measure 60s (drain 0.6s) | errors 0
+  처리량 12,422 tok/s | 96.70 req/s | 요청 5802개
+  TTFT p50    45.25 p90    50.65 p99    57.78 ms
+  TPOT p50     2.23 p90     2.31 p99     2.38 ms
+  ITL  p50     2.24 p90     2.76 p99     5.36 ms
+  E2E  p50   327.74 p90   338.46 p99   348.74 ms
+  [평균 비교] TTFT client   45.15 | server   28.21 (queue 0.04, prefill 11.02, render 8.96) ms
+  [평균 비교] TPOT client    2.23 | server    2.20 ms
+  덩어리당 토큰 1.067 | 클라이언트 CPU 최대 55% (프로세스별 55, 55, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed32_20261212T080349Z.json
+
+[9/9] closed 64
+ready (waited 0.0s)
+closed N=64 procs 4 warmup 10s measure 60s (drain 0.8s) | errors 0
+  처리량 18,352 tok/s | 144.00 req/s | 요청 8640개
+  TTFT p50    82.30 p90   108.98 p99   128.76 ms
+  TPOT p50     2.83 p90     3.01 p99     3.40 ms
+  ITL  p50     5.21 p90     6.45 p99    10.99 ms
+  E2E  p50   440.55 p90   458.68 p99   530.58 ms
+  [평균 비교] TTFT client   85.14 | server   36.82 (queue 0.02, prefill 12.59, render 12.70) ms
+  [평균 비교] TPOT client    2.83 | server    2.78 ms
+  덩어리당 토큰 1.939 | 클라이언트 CPU 최대 35% (프로세스별 35, 35, 34, 35, 코어 1개 = 100%)
+saved: results/raw/vllm_tinystories-gpt2-30m-sft_closed64_20261212T080504Z.json
+
+done in 7.6 min, log: results/raw/vllm_sweep_tinystories-gpt2-30m-sft_20261212T075840Z.jsonl
