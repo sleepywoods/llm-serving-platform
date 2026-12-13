@@ -1,6 +1,6 @@
 # NVIDIA DCGM Exporter 4.10.0: GPU 사용률·메모리·전력·클럭·SM 활동률을 /metrics(:9400)로 내보냄 (GPU 노드마다 1개, DaemonSet)
 # nvidia-smi를 주기적으로 읽는 것과 비슷하지만 DCGM(데이터센터 GPU 관리 라이브러리)으로 더 많은 지표
-#   예: DCGM_FI_DEV_GPU_UTIL(GPU 사용률), DCGM_FI_DEV_POWER_USAGE(7-2에서 본 T4 전력 한도 70 W), DCGM_FI_PROF_SM_ACTIVE
+#   예: DCGM_FI_DEV_GPU_UTIL_RATIO(GPU 사용률), DCGM_FI_DEV_BOARD_POWER_WATTS(T4 한도 70 W), DCGM_FI_PROF_DRAM_UTIL_RATIO(메모리 대역폭)
 # 7-2 교훈: "GPU util 98%는 커널 효율을 말해 주지 않음" → util만 보지 않고 SM 활동률·전력도 함께
 nodeSelector:
   nvidia.com/gpu.present: "true"   # GPU NodePool 라벨 (CPU 노드에는 뜨지 않음)

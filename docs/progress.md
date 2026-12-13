@@ -155,3 +155,7 @@ NAT 측정: ECR pull 10 GB 중 NAT 0.06 GB(S3 게이트웨이 엔드포인트 �
 7-4 sft30m 서빙 (2026-12-13): Deployment + Service, 7-3 값(/health 프로브, shutdown-timeout 25, preStop 15, grace 60). 상세: docs/experiments/7-4/serving-sft30m.md
 결과: apply → Ready 8분 4초 (노드 53 s, pull 313 s, 엔진 93 s). 클러스터 안 처리량은 EC2 직접 대비 N=1 +1%, N=16 −2%, N=64 −7%(서버 TPOT +5.6% → 노드 에이전트 CPU 경합 가설). 부하 중 롤링 업데이트 요청 31,164개 실패 0
 막혔던 점: Windows Docker 자격 증명 저장소가 ECR 토큰을 거부("stub received bad data") → 임시 DOCKER_CONFIG에 auth를 직접 쓰고 push 후 삭제
+7-4 모니터링 (2026-12-13): kube-prometheus-stack + vLLM PodMonitor + DCGM Exporter + vLLM 대시보드(생성기 → ConfigMap). 상세: docs/experiments/7-4/monitoring.md
+확인: v0.35.0 --max-num-seqs 기본 256(70 GiB 미만 GPU) ≫ N* → waiting만으로는 KEDA가 늦음(E8 설계 입력). API 서버 안 대기 요청은 running·waiting 어디에도 안 잡힘(N=64에서 running 평균 42)
+N=64 −7% 추적: 노드 에이전트 CPU 기각(<0.02 코어), Service 경유 +2.7%, /metrics 수집 기각(±1%) → 인스턴스 간 차이(±10%)가 가장 유력. 비교는 같은 노드에서 번갈아
+배운 점: 스케줄링은 실제 사용량이 아니라 requests 기준(시스템 노드 실제 0.07 코어인데 1코어 Job이 Pending)
