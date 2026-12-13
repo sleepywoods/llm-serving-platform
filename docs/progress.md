@@ -168,3 +168,5 @@ E9 1단계 (2026-12-13): pull 318 s의 병목 = 루트 EBS 쓰기 130 MB/s (다�
 결과: sft30m N=64에서 라우터 1개 처리량 −27%, p99 1.56 s (CPU 0.90 코어 = 워커 1개 한계), 2개 −9%. 부하 중 새 파드: 라우터는 고르게 나누지만 합계 처리량 10.2k vs Service 16.7k. Service 직접도 새 파드가 15 s 안에 부하를 받아 KEDA 실험의 2분 지연은 재현 안 됨(삭제는 연결을 끊음)
 배운 점: 파이썬 스트리밍 프록시는 초당 청크 수(≈ tok/s)에 비례해 CPU를 씀 → 작은 모델일수록 라우터가 병목. 분배 품질보다 데이터 경로 성능이 먼저. 실험 중 KEDA가 N=64(>48)에 반응해 GPU가 2대로 늘어남 → 측정 조건에 오토스케일러 상태도 기록해야 함
 E9 재현: RAID0 노드에서 두 번째 노드 pull도 236 s
+7-4 1차 정리 (2026-12-13): GPU NodePool 삭제 → infra/eks terraform destroy. ECR(infra/registry: mirror/vllm-openai, loadtest-client, router)만 유지. 남은 작업과 예상 시간은 Notion "7-4" 페이지와 router.md 다음 항목
+막혔던 점: destroy가 서브넷 DependencyViolation으로 멈춤 → 종료된 GPU 노드의 VPC CNI ENI 2개(aws-K8S-i-..., available)와 EKS 클러스터 SG가 남아 있었음 → 수동 삭제 후 destroy 재실행으로 완료. 다음 destroy 체크리스트에 "VPC 안 available ENI 확인" 추가
