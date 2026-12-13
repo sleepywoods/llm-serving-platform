@@ -152,3 +152,6 @@ Windows sysmem fallback: VRAM 초과 시 OOM 대신 성능 급락 (B=48: 17배 �
 결과: GPU 파드 Pending → g4dn.xlarge Ready 49초, 그 뒤 이미지 pull 5분 16초(86%) → E9 기준값. 빈 노드는 2분 뒤 Karpenter가 자동 삭제
 NAT 측정: ECR pull 10 GB 중 NAT 0.06 GB(S3 게이트웨이 엔드포인트 가설 확인), ECR push는 NAT 10.4 GB. Docker Hub pull도 NAT를 거의 안 지남(가설: Docker Hub 층이 us-east-1 S3)
 결정: G&VT 8 vCPU 동안 GPU NodePool cpu 한도 8(xlarge 2대), AMI 버전 고정, WhenEmpty 정리, IMDS hop 1, 레지스트리는 destroy 대상에서 분리
+7-4 sft30m 서빙 (2026-12-13): Deployment + Service, 7-3 값(/health 프로브, shutdown-timeout 25, preStop 15, grace 60). 상세: docs/experiments/7-4/serving-sft30m.md
+결과: apply → Ready 8분 4초 (노드 53 s, pull 313 s, 엔진 93 s). 클러스터 안 처리량은 EC2 직접 대비 N=1 +1%, N=16 −2%, N=64 −7%(서버 TPOT +5.6% → 노드 에이전트 CPU 경합 가설). 부하 중 롤링 업데이트 요청 31,164개 실패 0
+막혔던 점: Windows Docker 자격 증명 저장소가 ECR 토큰을 거부("stub received bad data") → 임시 DOCKER_CONFIG에 auth를 직접 쓰고 push 후 삭제

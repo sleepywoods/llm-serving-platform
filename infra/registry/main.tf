@@ -77,3 +77,44 @@ resource "aws_ecr_lifecycle_policy" "mirror" {
 output "mirror_repository_urls" {
   value = { for k, r in aws_ecr_repository.mirror : k => r.repository_url }
 }
+
+# 우리가 빌드하는 이미지: 태그는 git SHA (latest 금지). 7-4 CI/CD에서 Actions가 여기에 push
+locals {
+  app_repos = ["loadtest-client"]
+}
+
+resource "aws_ecr_repository" "app" {
+  for_each             = toset(local.app_repos)
+  name                 = each.value
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+# 태그 없는 이미지 1일 후 삭제 + 최근 20개만 유지 (SHA 태그가 계속 쌓이는 것 방지)
+resource "aws_ecr_lifecycle_policy" "app" {
+  for_each   = aws_ecr_repository.app
+  repository = each.value.name
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "untagged 1일 후 삭제"
+        selection    = { tagStatus = "untagged", countType = "sinceImagePushed", countUnit = "days", countNumber = 1 }
+        action       = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "최근 20개만 유지"
+        selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 20 }
+        action       = { type = "expire" }
+      },
+    ]
+  })
+}
+
+output "app_repository_urls" {
+  value = { for k, r in aws_ecr_repository.app : k => r.repository_url }
+}

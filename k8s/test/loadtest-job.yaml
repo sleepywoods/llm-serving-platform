@@ -1,0 +1,29 @@
+# 클러스터 안 부하 테스트: CPU 노드의 클라이언트 → Service(sft30m.serving:8000) → vLLM 파드
+# 7-2(EC2 c7i 클라이언트 → g4dn 서버, 같은 서브넷)와 비교해 Service(kube-proxy) 경로의 영향을 봄
+# 결과 요약은 로그(kubectl logs)로 회수
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest-${RUN}
+  namespace: serving
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      affinity:
+        nodeAffinity:   # 시스템(CPU) 노드에만: GPU 노드 CPU를 클라이언트가 빼앗지 않게
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: karpenter.sh/nodepool, operator: DoesNotExist }
+      containers:
+        - name: client
+          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/loadtest-client:${CLIENT_TAG}
+          command: ["python", "loadtest/vllm_client.py"]
+          args: ["--base", "http://sft30m.serving:8000", "--model", "skmbkang/tinystories-gpt2-30m-sft",
+                 "--mode", "closed", "--concurrency", "${N}", "--procs", "${PROCS}",
+                 "--measure-s", "${MEASURE_S}", "--server-label", "eks-g4dn.xlarge", "--no-save"]
+          resources:
+            requests: { cpu: "1", memory: 512Mi }
