@@ -162,3 +162,5 @@ N=64 −7% 추적: 노드 에이전트 CPU 기각(<0.02 코어), Service 경유 
 7-4 KEDA 첫 확장 (2026-12-13): KEDA 2.21.1(1.37은 호환표 밖, 동작 확인), --max-num-seqs=64(=N*), 지표 running+waiting(waiting만이면 진동), threshold 48. 상세: docs/experiments/7-4/keda-first-scaleout.md
 결과: N=112에서 확장 결정 15 s, 새 파드 Ready 7분 54초. 그동안 running 64 고정 + waiting 최대 48, TTFT p95 0.70 s로 SLO 위반 약 8분. 확장 후 waiting 0, TTFT p95 0.08 s, 처리량 12.5k → 19.3k tok/s. 오류 0. 축소 4분 31초 뒤, 노드 정리 2분 35초 뒤
 배운 점: 판단은 빠르고 공급(콜드 스타트)이 느림 → E9가 E8 결과를 지배. kube-proxy는 요청이 아니라 연결을 분배 → keep-alive 클라이언트는 새 파드로 약 2분간 안 감(E12, 라우터 필요)
+E9 1단계 (2026-12-13): pull 318 s의 병목 = 루트 EBS 쓰기 130 MB/s (다운로드는 2.5분에 끝남, g4dn.xlarge EBS 대역폭 기본 118.75 MB/s). 인스턴스 스토어 RAID0로 pull 236 s(−26%), 새 병목은 로컬 NVMe 쓰기 162 MB/s. 상세: docs/experiments/7-4/e9-cold-start.md
+막혔던 점: KEDA paused-replicas 0을 풀어도 0에서 안 늘어남(지표 없음 + HPA는 0대 대상 무시) → 수동 scale 1 필요

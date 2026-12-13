@@ -41,7 +41,7 @@
 
 ## 정리 방법
 - `minReplicaCount: 1`이면 GPU 1대가 계속 켜짐 → 작업 끝에 `autoscaling.keda.sh/paused-replicas: "0"` 주석으로 0대 고정 (KEDA가 다시 늘리지 않음)
-- 재개: `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas-`
+- 재개: `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas-` **+ `kubectl -n serving scale deploy/sft30m --replicas=1`** (주석만 지우면 0에서 안 늘어남: 지표가 없어 HPA가 판단 불가. e9-cold-start.md)
 
 ## 비용
 - g4dn.xlarge 1대 07:27~08:14 + 2번째 07:39~08:08 ≈ 1.3 h ≈ $0.7

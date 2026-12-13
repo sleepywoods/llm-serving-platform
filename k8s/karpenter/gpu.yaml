@@ -13,10 +13,15 @@ spec:
     - tags: { karpenter.sh/discovery: llm-platform }   # 프라이빗 서브넷 3개 (vpc.tf 태그)
   securityGroupSelectorTerms:
     - tags: { karpenter.sh/discovery: llm-platform }   # 클러스터 SG (karpenter.tf 태그)
+  # E9: 이미지 pull 318 s의 병목은 루트 EBS 쓰기(약 130 MB/s, 디스크 100% busy, iowait).
+  #     g4dn.xlarge의 EBS 대역폭 자체가 기본 118.75 / 최대 437.5 MB/s → 볼륨 처리량을 올려도 인스턴스에서 막힘
+  #     → 인스턴스에 딸린 로컬 NVMe(인스턴스 스토어, g4dn 125 GB / g5·g6·g6e 250 GB)를 RAID0로 묶어
+  #       containerd·kubelet(이미지 층, emptyDir)이 쓰게 함. 추가 비용 없음. 노드가 사라지면 같이 사라짐(어차피 임시 노드)
+  instanceStorePolicy: RAID0
   blockDeviceMappings:
     - deviceName: /dev/xvda
       ebs:
-        volumeSize: 100Gi   # vLLM 이미지 압축 10 GB → 풀면 약 36 GB + 모델 캐시
+        volumeSize: 40Gi    # 루트는 OS만 (이미지·캐시는 인스턴스 스토어로). 이전 100Gi
         volumeType: gp3
         encrypted: true
         deleteOnTermination: true
