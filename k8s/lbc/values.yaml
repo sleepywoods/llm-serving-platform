@@ -1,0 +1,16 @@
+# AWS Load Balancer Controller v3.7.1 (helm chart 3.7.1, eks-charts)
+# 하는 일: Ingress/Service 선언 → ALB/NLB, 타깃 그룹, 보안 그룹을 만들고 파드 IP를 타깃으로 계속 맞춤
+clusterName: llm-platform
+region: us-east-1
+# vpcId는 클러스터를 다시 만들 때마다 바뀌므로 설치 시 --set vpcId=$(terraform output -raw vpc_id)
+#   region·vpcId를 주면 컨트롤러가 IMDS(노드 메타데이터)를 쓰지 않음 (공식 문서)
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller   # infra/eks/lbc.tf의 Pod Identity 연결과 같은 이름
+# 기본 2개 → 1개: 시스템 노드 CPU requests 여유가 작음(노드당 약 0.5~0.9 코어).
+#   트레이드오프: 컨트롤러가 재시작하는 동안 새 Ingress·타깃 변경 반영이 멈춤 (이미 만든 ALB는 그대로 동작)
+#   + Service 변경 웹훅(enableServiceMutatorWebhook)이 잠깐 응답 못 함 → 그동안 LoadBalancer Service 생성이 실패할 수 있음
+replicaCount: 1
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }

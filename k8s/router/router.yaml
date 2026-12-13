@@ -60,7 +60,7 @@ spec:
             periodSeconds: 10
           lifecycle:
             preStop:
-              sleep: { seconds: 5 }   # 엔드포인트에서 빠질 시간
+              sleep: { seconds: 15 }  # ALB·kube-proxy에서 빠질 시간 (7-3 E7: 로드밸런서가 먼저 끊어야 함). grace 30 > 15
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false

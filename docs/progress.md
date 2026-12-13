@@ -174,3 +174,5 @@ E9 재현: RAID0 노드에서 두 번째 노드 pull도 236 s
 E12 확장 시나리오: 라우터 vs Service 직접 모두 새 파드가 약 20 s 안에 절반씩 받음 → 오전의 "2분 지연"은 재현 안 됨(두 번째). 분배를 라우터의 근거로 쓰지 않음, 원인은 연결 수 기록으로 확인할 과제
 재생성: apply 16분 20초 + bootstrap.sh 4분 6초 = 약 20분 30초. 콜드 스타트 확장 → Ready 6분 8초(E9 전 7분 54초)
 배운 점: uvloop(추측)은 5%, 프로파일로 찾은 httpx 교체는 62%. 한 번 본 현상(2분 지연)을 설계 근거로 삼기 전에 대조 실험으로 재현부터
+7-4 ALB 진입 (2026-12-13): AWS Load Balancer Controller 3.7.1(Pod Identity, region·vpcId로 IMDS 미사용) + 라우터 Ingress(internet-facing, target-type ip, 내 IP/32, HTTP). preStop 15 s + deregistration 30 s(E7), pod readiness gate(E6). 노트북 → ALB 왕복 약 200 ms. 상세: docs/experiments/7-4/alb-ingress.md
+막혔던 점: readiness gate는 파드 생성 시 TargetGroupBinding이 있어야 주입 → Ingress 뒤 라우터 재시작. destroy 전 Ingress 삭제 필수(고아 ALB·SG)

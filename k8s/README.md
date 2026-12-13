@@ -9,6 +9,9 @@
 | `nvidia/values.yaml` | NVIDIA device plugin 0.20.2 | helm |
 | `tools/image-mirror-job.yaml` | Docker Hub → ECR 이미지 복사 Job (Pod Identity) | envsubst + kubectl |
 | `test/gpu-smoke.yaml` | GPU 노드 생성 → nvidia-smi 확인 | envsubst + kubectl |
+| `lbc/values.yaml` | AWS Load Balancer Controller 3.7.1 (Ingress → ALB) | helm |
+| `router/ingress.yaml` | 라우터 외부 진입 ALB (내 IP/32만, HTTP) | envsubst + kubectl |
+| `bootstrap.sh` | 위 전부를 순서대로 복원 (GPU는 0대로) | bash |
 
 ## 순서 (Git Bash, 저장소 루트)
 ```bash
@@ -49,14 +52,20 @@ kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 #   kubectl -n monitoring get secret kps-grafana -o jsonpath="{.data.admin-password}" | % { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) } | Set-Clipboard
 ```
 
+## 복원 (destroy 후 다시 만들 때)
+`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> <API 키 파일>` (약 20분 + 4분)
+
 ## 정리
 ```bash
+kubectl delete ingress --all -A      # ALB·보안 그룹은 LB Controller가 만든 것 → 컨트롤러가 살아 있을 때 지워야 함
+aws elbv2 describe-load-balancers --profile llm-platform --region us-east-1 --query 'LoadBalancers[].LoadBalancerName'   # 빈 목록 확인
 kubectl delete pod gpu-smoke --ignore-not-found
 kubectl delete nodepool gpu          # Karpenter가 만든 노드를 Karpenter가 지움 (destroy 전에 반드시)
 kubectl get nodeclaims               # 비었는지 확인
 # 그다음 infra/eks에서 terraform destroy
 ```
-`terraform destroy`를 먼저 하면 Karpenter 컨트롤러가 사라져 GPU EC2가 고아로 남을 수 있다 → 위 순서가 중요.
+`terraform destroy`를 먼저 하면 Karpenter·LB Controller가 사라져 GPU EC2·ALB가 고아로 남을 수 있다 → 위 순서가 중요.
+destroy가 서브넷 DependencyViolation으로 멈추면: VPC 안 `available` 상태 ENI(`aws-K8S-i-...`, 종료된 노드의 VPC CNI 것)와 남은 보안 그룹을 확인해 지우고 다시 destroy
 
 ## 라우터 (k8s/router/router.yaml)
 API 키는 git 밖에서 만든다 (출력하지 말 것):

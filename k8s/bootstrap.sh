@@ -36,6 +36,11 @@ step "kube-prometheus-stack 96.2.1 + DCGM 4.10.0 + PodMonitor + 대시보드"
   --namespace monitoring -f k8s/monitoring/dcgm-values.yaml >/dev/null
 kubectl apply -f k8s/monitoring/dashboards/vllm-dashboard.yaml >/dev/null
 
+step "AWS Load Balancer Controller 3.7.1"
+"$HELM" repo add eks https://aws.github.io/eks-charts --force-update >/dev/null
+"$HELM" upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller --version 3.7.1 \
+  -n kube-system -f k8s/lbc/values.yaml --set vpcId="$(cd infra/eks && terraform output -raw vpc_id)" --wait >/dev/null
+
 step "KEDA 2.21.1"
 "$HELM" upgrade --install keda kedacore/keda --version 2.21.1 \
   --namespace keda --create-namespace -f k8s/keda/values.yaml --wait >/dev/null
@@ -51,6 +56,15 @@ kubectl -n serving create secret generic router-api-keys --from-file=api-keys="$
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 ROUTER_TAG=$ROUTER_TAG envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f - >/dev/null
 kubectl -n serving rollout status deploy/router --timeout=180s >/dev/null
+
+step "Ingress (ALB, 내 IP만) + readiness gate"
+# readiness gate는 파드가 생길 때 웹훅이 넣는데, 그때 TargetGroupBinding이 있어야 함 → Ingress 뒤 라우터 재시작
+kubectl label namespace serving elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
+MY_IP=$(curl -s https://checkip.amazonaws.com) envsubst '${MY_IP}' < k8s/router/ingress.yaml | kubectl apply -f - >/dev/null
+until kubectl -n serving get targetgroupbindings --no-headers 2>/dev/null | grep -q router; do sleep 3; done
+kubectl -n serving rollout restart deploy/router >/dev/null
+kubectl -n serving rollout status deploy/router --timeout=300s >/dev/null
+echo "  ALB: http://$(kubectl -n serving get ingress router -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
 
 step "완료"
 kubectl get pods -A --no-headers | awk '{print $1}' | sort | uniq -c

@@ -1,0 +1,30 @@
+# 외부 진입: ALB(internet-facing) → 라우터 파드 IP (target-type ip, 노드를 거치지 않음)
+# AWS Load Balancer Controller가 이 선언을 보고 ALB·리스너·타깃 그룹·보안 그룹을 만든다
+#   적용: MY_IP=$(curl -s https://checkip.amazonaws.com) envsubst '${MY_IP}' < k8s/router/ingress.yaml | kubectl apply -f -
+# HTTPS 없음(도메인·인증서 없음) → API 키가 평문으로 오감. 그래서 내 IP/32만 허용. 도메인 + ACM 인증서가 생기면 443으로
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: router
+  namespace: serving
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/inbound-cidrs: ${MY_IP}/32
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+    # 등록 해제 후 진행 중 요청을 기다리는 시간. 라우터 preStop 15 s 동안 ALB가 먼저 새 요청을 끊고, 그 뒤 종료
+    alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=30
+    # 스트리밍 응답 중 토큰 사이 공백이 60 s를 넘지 않으므로 기본 유휴 시간 유지. 긴 생성 모델이 오면 재검토
+    alb.ingress.kubernetes.io/tags: Project=llm-serving-platform,Stage=7-4
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: router, port: { number: 80 } }
