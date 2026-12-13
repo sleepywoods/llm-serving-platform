@@ -148,4 +148,7 @@ Windows sysmem fallback: VRAM 초과 시 OOM 대신 성능 급락 (B=48: 17배 �
   - 350M은 학습 부담 시 랜덤 가중치로 시간 측정만 하는 방안 검토
   - 소형 모델은 파라미터 대부분이 임베딩 → 파라미터 수와 연산량이 비례하지 않음
 - 7단계: 4060 루프라인 값은 3~5회 측정 중앙값 사용, 행렬 크기별 효율 측정
-- 장기: 졸업 프로젝트 venv를 OneDrive 밖으로 옮기는 것 검토 (동기화 부하)
+- 장기: 졸업 프로젝트 venv를 OneDrive 밖으로 옮기는 것 검토 (동기화 부하)7-4 기반 (2026-12-13): VPC + EKS 1.37 + Karpenter 1.15.4 + NVIDIA device plugin + ECR 미러(별도 스택 infra/registry). Terraform 직접 작성, 권한은 모두 Pod Identity(Karpenter, 미러 Job). 상세: docs/experiments/7-4/platform-base.md
+결과: GPU 파드 Pending → g4dn.xlarge Ready 49초, 그 뒤 이미지 pull 5분 16초(86%) → E9 기준값. 빈 노드는 2분 뒤 Karpenter가 자동 삭제
+NAT 측정: ECR pull 10 GB 중 NAT 0.06 GB(S3 게이트웨이 엔드포인트 가설 확인), ECR push는 NAT 10.4 GB. Docker Hub pull도 NAT를 거의 안 지남(가설: Docker Hub 층이 us-east-1 S3)
+결정: G&VT 8 vCPU 동안 GPU NodePool cpu 한도 8(xlarge 2대), AMI 버전 고정, WhenEmpty 정리, IMDS hop 1, 레지스트리는 destroy 대상에서 분리
