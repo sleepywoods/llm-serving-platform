@@ -1,4 +1,6 @@
-# 클러스터 안 부하 테스트: CPU 노드의 클라이언트 → Service(sft30m.serving:8000) → vLLM 파드
+# 클러스터 안 부하 테스트: CPU 노드의 클라이언트 → ${BASE} → vLLM 파드
+#   BASE=http://sft30m.serving:8000 (Service 직접, kube-proxy 연결 단위 분배)
+#   BASE=http://router.serving      (라우터 경유, 요청 단위 분배 + API 키)
 # 7-2(EC2 c7i 클라이언트 → g4dn 서버, 같은 서브넷)와 비교해 Service(kube-proxy) 경로의 영향을 봄
 # 결과 요약은 로그(kubectl logs)로 회수
 apiVersion: batch/v1
@@ -22,8 +24,12 @@ spec:
         - name: client
           image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/loadtest-client:${CLIENT_TAG}
           command: ["python", "loadtest/vllm_client.py"]
-          args: ["--base", "http://sft30m.serving:8000", "--model", "skmbkang/tinystories-gpt2-30m-sft",
+          args: ["--base", "${BASE}", "--model", "skmbkang/tinystories-gpt2-30m-sft",
                  "--mode", "closed", "--concurrency", "${N}", "--procs", "${PROCS}",
                  "--measure-s", "${MEASURE_S}", "--server-label", "eks-g4dn.xlarge", "--no-save"]
+          env:
+            - name: LLM_API_KEY   # 라우터 경유 시에만 쓰임 (Service 직접이면 무시됨)
+              valueFrom:
+                secretKeyRef: { name: router-api-keys, key: api-keys, optional: true }
           resources:
             requests: { cpu: 500m, memory: 512Mi }   # 예약량(스케줄링 기준). limit이 없어 실제로는 더 씀. 시스템 노드 여유가 1코어 미만이라 낮춤

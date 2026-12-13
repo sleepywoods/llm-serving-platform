@@ -239,6 +239,8 @@ async def run_burst(client, args, rng) -> tuple[dict, dict]:
 
 LIMITS = httpx.Limits(max_connections=256, max_keepalive_connections=256)  # 동시 요청이 많아도 새 연결을 맺지 않도록
 TIMEOUT = httpx.Timeout(300.0)
+# 라우터 경유 측정(7-4): API 키는 인자가 아니라 환경 변수로 (명령줄·결과 파일에 남지 않게)
+HEADERS = {"Authorization": f"Bearer {os.environ['LLM_API_KEY'].strip()}"} if os.environ.get("LLM_API_KEY") else {}
 
 
 async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) -> dict:
@@ -287,7 +289,7 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
         await asyncio.sleep(max(0.0, w1 - time.perf_counter()))
         marks["cpu1"], marks["wall1"] = time.process_time(), time.perf_counter()
 
-    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS) as client:
+    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS, headers=HEADERS) as client:
         await asyncio.gather(cpu_marker(), *(worker(client) for _ in range(n_workers)))
 
     # 처리량용: 구간 안에 도착한 토큰 (어느 요청 것이든). chunks는 커서 부모에게 넘기지 않는다
@@ -493,7 +495,7 @@ async def main() -> None:
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS) as client:
+    async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS, headers=HEADERS) as client:
         waited = await wait_ready(client, args.base)
         print(f"ready (waited {waited:.1f}s)")
         if args.mode == "single":
