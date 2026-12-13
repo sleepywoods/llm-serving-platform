@@ -57,3 +57,17 @@ kubectl get nodeclaims               # 비었는지 확인
 # 그다음 infra/eks에서 terraform destroy
 ```
 `terraform destroy`를 먼저 하면 Karpenter 컨트롤러가 사라져 GPU EC2가 고아로 남을 수 있다 → 위 순서가 중요.
+
+## 라우터 (k8s/router/router.yaml)
+API 키는 git 밖에서 만든다 (출력하지 말 것):
+```
+python -c "import secrets;print('sk-'+secrets.token_urlsafe(32))" > <scratch>/router-api-key
+kubectl -n serving create secret generic router-api-keys --from-file=api-keys=<scratch>/router-api-key
+ROUTER_TAG=<git sha> envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f -
+```
+부하 테스트를 라우터 경유로: `BASE=http://router.serving` (Job이 Secret에서 LLM_API_KEY를 읽음)
+
+## KEDA 일시 정지 / 재개
+- 정지(GPU 0대): `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas="0" --overwrite`
+- 재개: 주석 제거 후 직접 1대 (0대에서는 지표가 없어 HPA가 늘리지 못함)
+  `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas-` → `kubectl -n serving scale deploy/sft30m --replicas=1`
