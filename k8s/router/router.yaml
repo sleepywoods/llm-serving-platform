@@ -44,7 +44,7 @@ spec:
             - { name: http, containerPort: 8080 }
           env:
             - name: ROUTER_MODELS
-              value: '{"skmbkang/tinystories-gpt2-30m-sft": "sft30m-pods.serving.svc.cluster.local:8000"}'
+              value: '{"skmbkang/tinystories-gpt2-30m-sft": "sft30m-pods.serving.svc.cluster.local:8000", "openai-community/gpt2-xl": "gpt2-xl-pods.serving.svc.cluster.local:8000"}'
             - { name: ROUTER_API_KEYS_FILE, value: /etc/router/api-keys }
             - { name: ROUTER_RESOLVE_INTERVAL_S, value: "5" }
           volumeMounts:

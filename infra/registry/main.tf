@@ -118,3 +118,42 @@ resource "aws_ecr_lifecycle_policy" "app" {
 output "app_repository_urls" {
   value = { for k, r in aws_ecr_repository.app : k => r.repository_url }
 }
+
+# ---- 모델 저장소 (S3) ----
+# 왜: 파드가 뜰 때마다 HF Hub에서 받으면 (1) NAT 요금(GB당 $0.045, gpt2-xl 6.4 GB → 시작마다 약 $0.29)
+#     (2) HF 장애·속도 제한에 서비스 시작이 묶임 (3) 같은 이름이라도 내용이 바뀔 수 있음
+#   → 검증한 리비전을 한 번 복사해 두고, 노드는 S3 게이트웨이 엔드포인트로 받음 (NAT 안 지남, 전송 요금 없음)
+# 경로 규칙: models/<HF 모델 ID>/<HF 커밋 sha>/  (리비전 = 불변 경로. 덮어쓰지 않고 새 경로에 올림)
+# ECR과 같이 오래 사는 스택에 둠: 클러스터를 지워도 모델은 남음 (저장 요금 GB-월 약 $0.023)
+resource "aws_s3_bucket" "models" {
+  bucket = "llm-platform-models-${var.account_id}" # 버킷 이름은 전 세계에서 유일해야 함 → 계정 ID 붙임
+}
+
+resource "aws_s3_bucket_public_access_block" "models" {
+  bucket                  = aws_s3_bucket.models.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# 소유권은 버킷 소유자로 고정(ACL 비활성). 접근은 IAM 정책으로만
+resource "aws_s3_bucket_ownership_controls" "models" {
+  bucket = aws_s3_bucket.models.id
+  rule { object_ownership = "BucketOwnerEnforced" }
+}
+
+# 중간에 실패한 멀티파트 업로드 조각은 보이지 않는데 요금은 나감 → 1일 뒤 정리
+resource "aws_s3_bucket_lifecycle_configuration" "models" {
+  bucket = aws_s3_bucket.models.id
+  rule {
+    id     = "abort-incomplete-multipart"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
+}
+
+output "models_bucket" {
+  value = aws_s3_bucket.models.bucket
+}

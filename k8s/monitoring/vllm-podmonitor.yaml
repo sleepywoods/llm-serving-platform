@@ -9,7 +9,7 @@ metadata:
 spec:
   selector:
     matchExpressions:
-      - { key: app, operator: In, values: [sft30m] }   # 모델이 늘면 공통 라벨(component: vllm)로 바꿈
+      - { key: app, operator: In, values: [sft30m, gpt2-xl] }
   podMetricsEndpoints:
     - port: http
       path: /metrics

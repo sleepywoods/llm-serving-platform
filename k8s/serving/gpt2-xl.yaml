@@ -1,0 +1,101 @@
+# gpt2-xl vLLM 서빙: 모델을 HF Hub가 아니라 S3(검증한 리비전)에서 받아 로컬 디스크에서 로드
+#   - 인스턴스: g5.xlarge 고정 (7-2·7-3: 보통 SLO, 20 req/s 이하에서 gpt2-xl 비용 1등. 시간당 $1.006)
+#   - 모델 받기: vLLM이 S3에서 바로 GPU로 스트리밍 (--load-format=runai_streamer, 이미지에 포함된 Run:ai Model Streamer)
+#     디스크에 쓰지 않음 → 병목이던 로컬 디스크 쓰기(약 170 MB/s)를 건너뜀. 같은 노드 재시작 125 s → 81 s
+#     (이전 방식: init 컨테이너가 S3 → emptyDir 복사 후 로컬 로드. docs/experiments/7-4/s3-model-store.md)
+#   - 권한은 Pod Identity(serving/model-reader, models/* 읽기만). S3는 게이트웨이 엔드포인트로 (NAT 안 지남)
+#   - HF_HUB_OFFLINE=1 → 서빙 중 HF Hub에 전혀 접속하지 않음
+#   - 종료·레디니스 값은 sft30m과 같음 (7-3 E6·E7)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-reader     # infra/eks/models.tf의 Pod Identity 연결과 같은 이름
+  namespace: serving
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpt2-xl
+  namespace: serving
+  labels: { app: gpt2-xl }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gpt2-xl }
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels: { app: gpt2-xl }
+    spec:
+      serviceAccountName: model-reader
+      terminationGracePeriodSeconds: 60
+      nodeSelector:
+        node.kubernetes.io/instance-type: g5.xlarge
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: vllm
+          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/mirror/vllm-openai:v0.35.0
+          args:
+            # 경로 규칙 models/<HF 모델 ID>/<커밋 sha>/ (k8s/tools/model_mirror.py가 sha256 검증 후 올린 리비전)
+            - s3://llm-platform-models-547476790396/models/openai-community/gpt2-xl/15ea56dee5df4983c59b2538573817e1667135e2/
+            - --served-model-name=openai-community/gpt2-xl   # 라우터·클라이언트가 쓰는 이름 (경로 대신)
+            - --port=8000
+            - --dtype=float16
+            - --max-model-len=1024          # gpt2-xl n_positions. 측정은 128/128이었지만 서비스는 모델 한도까지 허용
+            - --no-enable-prefix-caching
+            - --shutdown-timeout=25
+            - --max-num-seqs=128            # 7-3: g5 gpt2-xl 보통 SLO N* = 128
+            - --load-format=runai_streamer  # S3 → CPU 버퍼 → GPU 직접 (동시 읽기 기본 16)
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: AWS_REGION, value: us-east-1 }
+          resources:
+            # g5.xlarge 4 vCPU / 16 GiB
+            requests: { cpu: "3", memory: 10Gi, nvidia.com/gpu: 1 }
+            limits: { memory: 13Gi, nvidia.com/gpu: 1 }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: { seconds: 15 }
+          volumeMounts:
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpt2-xl
+  namespace: serving
+spec:
+  selector: { app: gpt2-xl }
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+---
+# 라우터용 헤드리스 Service: DNS가 파드 IP 목록을 돌려줌 → 라우터가 요청 단위로 분배
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpt2-xl-pods
+  namespace: serving
+spec:
+  clusterIP: None
+  selector: { app: gpt2-xl }
+  ports:
+    - { name: http, port: 8000, targetPort: http }

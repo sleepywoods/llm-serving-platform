@@ -176,3 +176,7 @@ E12 확장 시나리오: 라우터 vs Service 직접 모두 새 파드가 약 20
 배운 점: uvloop(추측)은 5%, 프로파일로 찾은 httpx 교체는 62%. 한 번 본 현상(2분 지연)을 설계 근거로 삼기 전에 대조 실험으로 재현부터
 7-4 ALB 진입 (2026-12-13): AWS Load Balancer Controller 3.7.1(Pod Identity, region·vpcId로 IMDS 미사용) + 라우터 Ingress(internet-facing, target-type ip, 내 IP/32, HTTP). preStop 15 s + deregistration 30 s(E7), pod readiness gate(E6). 노트북 → ALB 왕복 약 200 ms. 상세: docs/experiments/7-4/alb-ingress.md
 막혔던 점: readiness gate는 파드 생성 시 TargetGroupBinding이 있어야 주입 → Ingress 뒤 라우터 재시작. destroy 전 Ingress 삭제 필수(고아 ALB·SG)
+7-4 S3 모델 저장소 + gpt2-xl (2026-12-13): 버킷(infra/registry, models/<ID>/<sha>/), HF→S3 복사 Job(디스크 없이 스트리밍 + sha256 검증 + manifest), Pod Identity 쓰기/읽기 분리. gpt2-xl g5.xlarge, 라우터에 2번째 모델. 상세: docs/experiments/7-4/s3-model-store.md
+결과: 같은 노드 다운로드는 HF 31 s < S3 35~38 s → "S3가 빠르다" 기각, 둘 다 로컬 디스크 쓰기(170~205 MB/s) 병목(S3 → /dev/null 590 MB/s). vLLM runai_streamer로 S3 → GPU 직접 로드하자 재시작 125 → 81 s(−35%), 콜드 스타트 7분 1초 → 6분 5초. N=64 2,732 tok/s(7-2 EC2 2,744와 같음)
+배운 점: 병목이 디스크면 원본을 바꿔도 소용없고 디스크를 건너뛰어야 함. S3의 근거는 속도가 아니라 NAT 비용·HF 의존 제거·불변 리비전
+막혔던 점: 라우터 /health가 "모든 모델 백엔드 있음"이라 sft30m 0대일 때 503 → 측정 클라이언트 대기. 모델별 헬스로 수정 필요. GPU 디플로이먼트 템플릿 변경이 롤링(maxSurge 1)으로 GPU 한 대를 더 띄움

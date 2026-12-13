@@ -51,6 +51,9 @@ kubectl apply -f k8s/monitoring/vllm-podmonitor.yaml >/dev/null   # serving 네�
 kubectl annotate -f k8s/keda/sft30m-scaledobject.yaml --local -o yaml \
   autoscaling.keda.sh/paused-replicas=0 | kubectl apply -f - >/dev/null
 
+step "서빙 gpt2-xl (replicas 0, 모델은 S3에서 스트리밍)"
+sed 's/^  replicas: 1$/  replicas: 0/' k8s/serving/gpt2-xl.yaml | kubectl apply -f - >/dev/null
+
 step "라우터 ($ROUTER_TAG)"
 kubectl -n serving create secret generic router-api-keys --from-file=api-keys="$KEY_FILE" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null

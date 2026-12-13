@@ -9,6 +9,8 @@
 | `nvidia/values.yaml` | NVIDIA device plugin 0.20.2 | helm |
 | `tools/image-mirror-job.yaml` | Docker Hub → ECR 이미지 복사 Job (Pod Identity) | envsubst + kubectl |
 | `test/gpu-smoke.yaml` | GPU 노드 생성 → nvidia-smi 확인 | envsubst + kubectl |
+| `serving/gpt2-xl.yaml` | gpt2-xl (g5.xlarge), S3에서 vLLM이 직접 스트리밍 로드 | kubectl |
+| `tools/model-mirror-job.yaml` + `tools/model_mirror.py` | HF → S3 모델 복사 (sha256 검증, manifest) | configmap + envsubst + kubectl |
 | `lbc/values.yaml` | AWS Load Balancer Controller 3.7.1 (Ingress → ALB) | helm |
 | `router/ingress.yaml` | 라우터 외부 진입 ALB (내 IP/32만, HTTP) | envsubst + kubectl |
 | `bootstrap.sh` | 위 전부를 순서대로 복원 (GPU는 0대로) | bash |

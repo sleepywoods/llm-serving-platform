@@ -1,0 +1,46 @@
+# HF Hub → S3 모델 복사 Job (시스템 노드에서, 권한은 Pod Identity: infra/eks/models.tf의 model-mirror)
+# 실행 (k8s/README.md):
+#   kubectl -n tools create configmap model-mirror-script --from-file=k8s/tools/model_mirror.py --dry-run=client -o yaml | kubectl apply -f -
+#   REPO=openai-community/gpt2-xl REV=<sha> BUCKET=llm-platform-models-<계정> JOB_SUFFIX=gpt2-xl envsubst < k8s/tools/model-mirror-job.yaml | kubectl apply -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-mirror
+  namespace: tools
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-mirror-${JOB_SUFFIX}
+  namespace: tools
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      serviceAccountName: model-mirror
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: mirror
+          image: python:3.11-slim
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              pip install -q --no-cache-dir --target /tmp/pkgs boto3==1.44.23 requests==2.34.2
+              PYTHONPATH=/tmp/pkgs python /script/model_mirror.py "${REPO}" "${REV}" "${BUCKET}"
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: AWS_REGION, value: us-east-1 }
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 1536Mi }
+          volumeMounts:
+            - { name: script, mountPath: /script }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: model-mirror-script }
+        - name: tmp
+          emptyDir: { sizeLimit: 1Gi }
