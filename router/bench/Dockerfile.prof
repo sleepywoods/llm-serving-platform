@@ -1,0 +1,6 @@
+# 프로파일용: 라우터 이미지 + py-spy. docker build -f bench/Dockerfile.prof --build-arg BASE=<라우터 이미지> -t router:prof .
+# 실행 시 --cap-add SYS_PTRACE --user root 필요
+ARG BASE=router:bench
+FROM ${BASE}
+USER root
+RUN pip install --no-cache-dir py-spy==0.4.1

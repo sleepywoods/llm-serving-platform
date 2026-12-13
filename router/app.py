@@ -23,7 +23,7 @@ import socket
 import time
 from dataclasses import dataclass, field
 
-import httpx
+import aiohttp
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
@@ -141,17 +141,22 @@ async def resolve_loop() -> None:
 
 
 # 백엔드로 가는 연결 풀. 연결은 재사용하되 "어느 파드로 보낼지"는 요청마다 라우터가 정함
-CLIENT = httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=3.0),
-                           limits=httpx.Limits(max_connections=1024, max_keepalive_connections=512))
+# aiohttp: C로 된 HTTP 파서 + 호스트별 연결 풀. httpx(httpcore)는 요청마다 풀 전체를 훑어 CPU의 약 18%를 씀(py-spy, router/bench)
+CLIENT: aiohttp.ClientSession | None = None
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
+    global CLIENT
     load_keys()
+    CLIENT = aiohttp.ClientSession(   # 이벤트 루프 안에서 만들어야 함
+        connector=aiohttp.TCPConnector(limit=1024, limit_per_host=0, keepalive_timeout=30),
+        timeout=aiohttp.ClientTimeout(total=300, sock_connect=3),
+        auto_decompress=False)
     task = asyncio.create_task(resolve_loop())
     yield
     task.cancel()
-    await CLIENT.aclose()
+    await CLIENT.close()
 
 
 app = FastAPI(title="llm-router", version=VERSION, lifespan=lifespan)
@@ -231,10 +236,9 @@ async def proxy(request: Request):
         pool.inflight[backend] = pool.inflight.get(backend, 0) + 1
         INFLIGHT.labels(model, backend).inc()
         try:
-            req = CLIENT.build_request("POST", f"http://{backend}{path}", json=body)
-            upstream = await CLIENT.send(req, stream=True)
+            upstream = await CLIENT.post(f"http://{backend}{path}", json=body)
             break
-        except httpx.ConnectError:
+        except aiohttp.ClientConnectorError:
             # 연결 단계 실패(파드가 막 종료됨 등)는 아직 아무것도 보내지 않았으므로 다른 파드로 한 번 더
             pool.inflight[backend] -= 1
             INFLIGHT.labels(model, backend).dec()
@@ -246,17 +250,17 @@ async def proxy(request: Request):
     async def relay():
         first = True
         try:
-            async for chunk in upstream.aiter_raw():
+            async for chunk in upstream.content.iter_any():   # 도착한 만큼 바로 (토큰 지연을 늘리지 않음)
                 if first:
                     TTFB.labels(model).observe(time.perf_counter() - t0)
                     first = False
                 yield chunk
         finally:
-            await upstream.aclose()
+            upstream.release()
             pool.inflight[backend] -= 1
             INFLIGHT.labels(model, backend).dec()
             DUR.labels(model).observe(time.perf_counter() - t0)
-            REQS.labels(model, str(upstream.status_code)).inc()
+            REQS.labels(model, str(upstream.status)).inc()
 
-    return StreamingResponse(relay(), status_code=upstream.status_code,
+    return StreamingResponse(relay(), status_code=upstream.status,
                              media_type=upstream.headers.get("content-type", "application/json"))
