@@ -170,3 +170,7 @@ E9 1단계 (2026-12-13): pull 318 s의 병목 = 루트 EBS 쓰기 130 MB/s (다�
 E9 재현: RAID0 노드에서 두 번째 노드 pull도 236 s
 7-4 1차 정리 (2026-12-13): GPU NodePool 삭제 → infra/eks terraform destroy. ECR(infra/registry: mirror/vllm-openai, loadtest-client, router)만 유지. 남은 작업과 예상 시간은 Notion "7-4" 페이지와 router.md 다음 항목
 막혔던 점: destroy가 서브넷 DependencyViolation으로 멈춤 → 종료된 GPU 노드의 VPC CNI ENI 2개(aws-K8S-i-..., available)와 EKS 클러스터 SG가 남아 있었음 → 수동 삭제 후 destroy 재실행으로 완료. 다음 destroy 체크리스트에 "VPC 안 available ENI 확인" 추가
+7-4 라우터 v2 + E12 (2026-12-13 오후): py-spy로 라우터 CPU의 약 40%가 httpx(연결 풀 검사 18%)임을 찾고 aiohttp로 교체 → 로컬 1코어 9.0k → 23.5k(N=64)/42.8k(N=128) tok/s. 클러스터에서 라우터 경유 = Service 직접(±4%), 라우터 CPU 0.90 → 0.25 코어. 상세: docs/experiments/7-4/router.md
+E12 확장 시나리오: 라우터 vs Service 직접 모두 새 파드가 약 20 s 안에 절반씩 받음 → 오전의 "2분 지연"은 재현 안 됨(두 번째). 분배를 라우터의 근거로 쓰지 않음, 원인은 연결 수 기록으로 확인할 과제
+재생성: apply 16분 20초 + bootstrap.sh 4분 6초 = 약 20분 30초. 콜드 스타트 확장 → Ready 6분 8초(E9 전 7분 54초)
+배운 점: uvloop(추측)은 5%, 프로파일로 찾은 httpx 교체는 62%. 한 번 본 현상(2분 지연)을 설계 근거로 삼기 전에 대조 실험으로 재현부터
