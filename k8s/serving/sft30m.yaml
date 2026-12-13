@@ -16,7 +16,7 @@ metadata:
   namespace: serving
   labels: { app: sft30m }
 spec:
-  replicas: 1
+  replicas: 1   # KEDA가 관리 (ScaledObject 적용 후 이 값은 처음 한 번만 쓰임)
   selector:
     matchLabels: { app: sft30m }
   strategy:
@@ -39,6 +39,8 @@ spec:
             - --max-model-len=256
             - --no-enable-prefix-caching
             - --shutdown-timeout=25
+            # 파드당 동시 처리 상한 = N*(7-2: sft30m g4dn은 N=64까지 보통 SLO 통과). 기본 256이면 SLO가 깨진 뒤에야 대기열이 생김
+            - --max-num-seqs=64
           ports:
             - { name: http, containerPort: 8000 }
           env:

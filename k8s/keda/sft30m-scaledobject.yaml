@@ -1,0 +1,39 @@
+# sft30m 오토스케일링 (파드 수). 노드는 Karpenter가 Pending 파드를 보고 따로 늘림
+#
+# 기준 지표: 파드 전체의 "엔진이 맡은 요청 수" = running + waiting  (waiting만 쓰지 않는 이유는 아래)
+#   HPA 계산: 원하는 파드 수 = ceil( 지표 합 / threshold )   (metricType AverageValue)
+#   - waiting만 쓰면: 파드가 늘어 부하가 나뉘는 순간 waiting = 0 → "파드 1개면 충분" → 축소 → 다시 waiting → 진동
+#   - running + waiting은 파드 수와 상관없이 "들어와 있는 일의 총량"이라 파드를 늘려도 값이 그대로 → 안정
+# threshold 48 = N*(64)의 75%. 남긴 25%는
+#   (1) API 서버 안에서 기다리는 요청(running·waiting 어디에도 안 잡힘, N=64에서 약 20개)
+#   (2) 새 파드가 뜨는 8분 동안 늘어날 부하를 위한 여유
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: sft30m
+  namespace: serving
+spec:
+  scaleTargetRef:
+    name: sft30m
+  minReplicaCount: 1        # 0으로 줄이기(scale to zero)는 E16에서: 첫 요청이 8분 기다림
+  maxReplicaCount: 2        # G and VT 온디맨드 8 vCPU = g4dn.xlarge 2대
+  pollingInterval: 15       # KEDA가 Prometheus에 묻는 주기 (Prometheus 수집 주기와 같게)
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0     # 늘리는 건 바로 (어차피 노드 생성에 수 분)
+          policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
+        scaleDown:
+          stabilizationWindowSeconds: 300   # 줄이는 건 5분 동안 계속 낮을 때만 (잠깐 줄었다고 GPU를 버리지 않게)
+          policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kps-kube-prometheus-stack-prometheus.monitoring:9090
+        query: |
+          sum(vllm:num_requests_running{namespace="serving", model_name="skmbkang/tinystories-gpt2-30m-sft"})
+          + sum(vllm:num_requests_waiting{namespace="serving", model_name="skmbkang/tinystories-gpt2-30m-sft"})
+        threshold: "48"
+        # 지표가 비면(파드 0개 등) 0으로 취급하지 않고 오류 → 현재 상태 유지
+        ignoreNullValues: "false"

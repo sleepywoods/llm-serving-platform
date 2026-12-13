@@ -1,0 +1,12 @@
+# KEDA 2.21.1: 외부 지표(Prometheus 쿼리 등) → 쿠버네티스 HPA가 이해하는 "외부 지표"로 바꿔 주는 다리
+#   ScaledObject(우리가 선언) → KEDA operator가 HPA를 만들어 관리 → HPA가 Deployment replicas를 조정
+#   HPA는 지표 값을 KEDA metrics apiserver에 묻고, KEDA는 그때 Prometheus에 쿼리
+# 호환 주의: 공식 지원 1.34~1.36, 우리 클러스터 1.37은 호환표 밖 (2026-12-13 확인). 표준 HPA v2만 쓰므로 설치 후 동작 확인
+# KEDA 자신의 지표도 Prometheus로 (스케일링 판단이 언제 일어났는지 보려고)
+prometheus:
+  operator:
+    enabled: true
+    serviceMonitor: { enabled: true }
+  metricServer:
+    enabled: true
+    serviceMonitor: { enabled: true }

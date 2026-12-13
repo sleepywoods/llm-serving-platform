@@ -159,3 +159,6 @@ NAT 측정: ECR pull 10 GB 중 NAT 0.06 GB(S3 게이트웨이 엔드포인트 �
 확인: v0.35.0 --max-num-seqs 기본 256(70 GiB 미만 GPU) ≫ N* → waiting만으로는 KEDA가 늦음(E8 설계 입력). API 서버 안 대기 요청은 running·waiting 어디에도 안 잡힘(N=64에서 running 평균 42)
 N=64 −7% 추적: 노드 에이전트 CPU 기각(<0.02 코어), Service 경유 +2.7%, /metrics 수집 기각(±1%) → 인스턴스 간 차이(±10%)가 가장 유력. 비교는 같은 노드에서 번갈아
 배운 점: 스케줄링은 실제 사용량이 아니라 requests 기준(시스템 노드 실제 0.07 코어인데 1코어 Job이 Pending)
+7-4 KEDA 첫 확장 (2026-12-13): KEDA 2.21.1(1.37은 호환표 밖, 동작 확인), --max-num-seqs=64(=N*), 지표 running+waiting(waiting만이면 진동), threshold 48. 상세: docs/experiments/7-4/keda-first-scaleout.md
+결과: N=112에서 확장 결정 15 s, 새 파드 Ready 7분 54초. 그동안 running 64 고정 + waiting 최대 48, TTFT p95 0.70 s로 SLO 위반 약 8분. 확장 후 waiting 0, TTFT p95 0.08 s, 처리량 12.5k → 19.3k tok/s. 오류 0. 축소 4분 31초 뒤, 노드 정리 2분 35초 뒤
+배운 점: 판단은 빠르고 공급(콜드 스타트)이 느림 → E9가 E8 결과를 지배. kube-proxy는 요청이 아니라 연결을 분배 → keep-alive 클라이언트는 새 파드로 약 2분간 안 감(E12, 라우터 필요)
