@@ -79,7 +79,8 @@ SLO를 만족하는 가장 싼 인스턴스로 vLLM 서빙을 배포하고, 실�
 - EKS: CPU 노드 그룹(시스템, 라우터, 모니터링) + GPU 노드는 Karpenter NodePool (온보딩에서 결정된 인스턴스 종류)
 - GPU 지원: NVIDIA 디바이스 플러그인, DCGM Exporter
 - 모델 저장소: S3에 버전별 경로 (`models/<모델>/<버전>/`), 파드 시작 시 받아 로컬 디스크에 캐시
-- 서빙: 모델별 vLLM Deployment + Service (gpt30m, sft30m)
+- 서빙: 모델별 vLLM Deployment + Service (sft30m, gpt2-xl)
+  - 2026-12-13 변경: 두 번째 모델 gpt30m → gpt2-xl. gpt30m은 sft30m과 구조·크기가 같아 새로 배울 것이 없음. gpt2-xl은 GPU(대역폭·KV) 병목이라 CPU 병목인 sft30m의 대조군이 되고, 모델 다운로드가 커서(7-3: 72 s) S3 모델 캐시가 의미 있으며, 7-2·7-3 결론대로 모델별 인스턴스(sft30m g4dn, gpt2-xl g5)를 보여 줄 수 있음
 - 라우터: FastAPI. 모델 이름 라우팅, API 키 인증, 요청량 제한(429), 요청 검증, 라우터 지표
 - 진입: AWS Load Balancer Controller + ALB Ingress
 - 오토스케일링: KEDA(파드, vLLM 대기 요청 수 기준) + Karpenter(노드)
