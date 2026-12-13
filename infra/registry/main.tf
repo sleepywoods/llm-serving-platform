@@ -80,7 +80,7 @@ output "mirror_repository_urls" {
 
 # 우리가 빌드하는 이미지: 태그는 git SHA (latest 금지). 7-4 CI/CD에서 Actions가 여기에 push
 locals {
-  app_repos = ["loadtest-client"]
+  app_repos = ["loadtest-client", "router"]
 }
 
 resource "aws_ecr_repository" "app" {
