@@ -1,0 +1,42 @@
+# kube-prometheus-stack 96.2.1 (Prometheus Operator v0.95.2): Prometheus + Grafana + Alertmanager + node-exporter + kube-state-metrics
+# 설치: k8s/README.md. 모두 시스템(CPU) 노드에 뜸 (GPU 노드는 taint로 막혀 있고, node-exporter만 모든 노드에)
+#
+# 지표가 모이는 길:  [수집 대상 /metrics]  ←(Prometheus가 주기적으로 당겨 감, pull)←  Prometheus  →  Grafana(그래프)
+# 무엇을 당길지는 ServiceMonitor/PodMonitor(쿠버네티스 리소스)로 선언 → Operator가 Prometheus 설정으로 바꿔 줌
+
+# 이 차트 설치본이 만든 Monitor만 보는 기본값을 끔 → k8s/monitoring/*.yaml처럼 따로 만든 PodMonitor도 수집
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    scrapeInterval: 15s          # vLLM 대기열 변화를 보려면 기본 30s는 거침. KEDA도 비슷한 주기로 봄
+    retention: 2d                # 클러스터를 자주 destroy하므로 짧게
+    # 저장소: EBS CSI 드라이버가 아직 없어 emptyDir(파드가 재시작되면 지표 삭제). 실험 결과는 따로 내보내 기록
+    resources:
+      requests: { cpu: 300m, memory: 1Gi }
+      limits: { memory: 2Gi }
+
+grafana:
+  # 관리자 비밀번호: 값을 비워 두면 차트가 무작위로 만들어 Secret에 저장 (Git에 비밀번호를 두지 않음)
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  # 외부 공개 안 함: kubectl port-forward로만 접속 (ALB·인증은 보안 단계에서)
+  service:
+    type: ClusterIP
+  # 대시보드 JSON을 ConfigMap(라벨 grafana_dashboard=1)으로 넣으면 자동으로 읽어 들임 (sidecar)
+  sidecar:
+    dashboards:
+      enabled: true
+      searchNamespace: ALL
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+
+# EKS는 컨트롤 플레인을 AWS가 운영 → etcd·scheduler·controller-manager의 /metrics에 접근 불가. 수집 시도해도 실패만 쌓임
+kubeEtcd: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeControllerManager: { enabled: false }

@@ -1,0 +1,16 @@
+# vLLM 파드의 /metrics를 수집 (Service가 아니라 파드 단위: 파드마다 대기열·KV 캐시가 다르므로)
+# 7-3에서 확정한 지표: vllm:num_requests_waiting(KEDA), vllm:num_requests_running, vllm:kv_cache_usage_perc,
+#                       vllm:time_to_first_token_seconds, vllm:request_time_per_output_token_seconds
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vllm
+  namespace: serving
+spec:
+  selector:
+    matchExpressions:
+      - { key: app, operator: In, values: [sft30m] }   # 모델이 늘면 공통 라벨(component: vllm)로 바꿈
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

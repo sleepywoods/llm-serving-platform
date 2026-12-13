@@ -33,6 +33,20 @@ envsubst '${REGISTRY} ${JOB_SUFFIX} ${SRC} ${DST}' < k8s/tools/image-mirror-job.
 
 # 4) GPU 확인 (g4dn.xlarge 1대가 생김 → 끝나면 2분 뒤 자동 삭제)
 IMAGE=$DST envsubst '${IMAGE}' < k8s/test/gpu-smoke.yaml | kubectl apply -f -
+
+# 5) 모니터링: Prometheus + Grafana (시스템 노드), DCGM Exporter (GPU 노드가 생기면 그 위에)
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo add gpu-helm-charts https://nvidia.github.io/dcgm-exporter/helm-charts
+helm upgrade --install kps prometheus-community/kube-prometheus-stack --version 96.2.1 \
+  --namespace monitoring --create-namespace -f k8s/monitoring/values.yaml --wait
+helm upgrade --install dcgm gpu-helm-charts/dcgm-exporter --version 4.10.0 \
+  --namespace monitoring -f k8s/monitoring/dcgm-values.yaml
+kubectl apply -f k8s/monitoring/vllm-podmonitor.yaml
+
+# Grafana 접속 (외부 공개 없음): http://localhost:3000, 사용자 admin
+kubectl -n monitoring port-forward svc/kps-grafana 3000:80
+# 비밀번호는 Secret에만 있음. 화면에 찍지 말고 클립보드로 (PowerShell):
+#   kubectl -n monitoring get secret kps-grafana -o jsonpath="{.data.admin-password}" | % { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)) } | Set-Clipboard
 ```
 
 ## 정리
