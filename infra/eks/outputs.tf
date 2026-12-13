@@ -27,3 +27,15 @@ output "kubeconfig_command" {
   description = "kubectl 연결 명령"
   value       = "aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name} --profile ${var.aws_profile}"
 }
+
+output "karpenter_node_role_name" {
+  value = aws_iam_role.karpenter_node.name
+}
+
+output "karpenter_queue_name" {
+  value = aws_sqs_queue.karpenter.name
+}
+
+output "cluster_security_group_id" {
+  value = aws_eks_cluster.this.vpc_config[0].cluster_security_group_id
+}

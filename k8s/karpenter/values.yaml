@@ -1,0 +1,13 @@
+# Karpenter 1.15.4 helm values (설치: k8s/README.md)
+# 컨트롤러 파드는 기본 affinity로 "Karpenter가 만든 노드가 아닌 곳" = 시스템 노드 그룹에만 뜬다 (닭과 달걀 문제)
+settings:
+  clusterName: llm-platform
+  interruptionQueue: llm-platform   # infra/eks/karpenter.tf의 SQS 큐 이름
+  enableZonalShift: false           # ZonalShift 권한을 주지 않았으므로 끔
+serviceAccount:
+  name: karpenter                   # Pod Identity association과 같은 이름이어야 AWS 권한을 받음
+controller:
+  resources:
+    # 공식 예시는 1 CPU/1Gi. 시스템 노드(m7i-flex.large, 2 vCPU)에 모니터링도 올려야 해서 CPU 요청을 줄임
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 1Gi }        # CPU limit은 두지 않음 (스로틀링으로 반응이 늦어지는 것 방지)

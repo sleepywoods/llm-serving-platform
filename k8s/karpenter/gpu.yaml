@@ -1,0 +1,67 @@
+# GPU 노드 정의: EC2NodeClass(어떤 EC2로 = AMI·서브넷·SG·디스크) + NodePool(어떤 조건에서 = 인스턴스 후보·한도·정리 규칙)
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu
+spec:
+  role: KarpenterNodeRole-llm-platform
+  # alias = EKS 최적화 AL2023. GPU 인스턴스면 Karpenter가 NVIDIA 드라이버 포함 AMI를 자동 선택
+  # 버전 고정(@vYYYYMMDD): @latest면 새 AMI가 나올 때마다 노드가 교체됨(drift) → 실험 중 재현성이 깨짐
+  amiSelectorTerms:
+    - alias: al2023@v20261210
+  subnetSelectorTerms:
+    - tags: { karpenter.sh/discovery: llm-platform }   # 프라이빗 서브넷 3개 (vpc.tf 태그)
+  securityGroupSelectorTerms:
+    - tags: { karpenter.sh/discovery: llm-platform }   # 클러스터 SG (karpenter.tf 태그)
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 100Gi   # vLLM 이미지 압축 10 GB → 풀면 약 36 GB + 모델 캐시
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  metadataOptions:
+    httpTokens: required          # IMDSv2만
+    httpPutResponseHopLimit: 1    # 파드(컨테이너)에서 노드 IMDS 접근 차단 → 파드는 Pod Identity로만 권한을 받음
+  tags:
+    Project: llm-serving-platform
+    Stage: 7-4
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu
+spec:
+  template:
+    metadata:
+      labels:
+        # NVIDIA device plugin 차트가 이 라벨이 있는 노드에만 뜸 (NFD를 설치하지 않으므로 직접 붙임)
+        nvidia.com/gpu.present: "true"
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: gpu }
+      requirements:
+        # 7-2·7-3에서 측정한 4종만. 조건을 만족하는 후보 중 가장 싼 것을 Karpenter가 고름
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["g4dn", "g5", "g6", "g6e"]
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["xlarge"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]   # Spot 할당량 0 (증설 요청 중). E10에서 spot 추가
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+      # GPU 노드에는 GPU를 요청한(이 taint를 견디는) 파드만 올라옴 → 라우터 같은 CPU 파드가 비싼 노드를 차지하지 않게
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      expireAfter: 720h
+  # 할당량 보호: G and VT 온디맨드 8 vCPU = xlarge(4 vCPU) 2대. 16 승인되면 cpu: "16"
+  limits:
+    cpu: "8"
+  disruption:
+    consolidationPolicy: WhenEmpty   # 빈 노드만 정리 (사용 중인 GPU 파드를 옮기지 않음: vLLM 재시작은 1분 이상)
+    consolidateAfter: 2m

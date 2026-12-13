@@ -1,0 +1,45 @@
+# k8s/: 클러스터 안에 올리는 것들
+
+`infra/eks`(Terraform)가 AWS 쪽(클러스터, IAM, 큐)을 만들고, 여기서는 클러스터 안의 구성 요소를 설치한다.
+
+| 경로 | 내용 | 설치 |
+|---|---|---|
+| `karpenter/values.yaml` | Karpenter 1.15.4 컨트롤러 | helm |
+| `karpenter/gpu.yaml` | GPU EC2NodeClass + NodePool (g4dn/g5/g6/g6e xlarge, 온디맨드, cpu 8 한도) | kubectl |
+| `nvidia/values.yaml` | NVIDIA device plugin 0.20.2 | helm |
+| `tools/image-mirror-job.yaml` | Docker Hub → ECR 이미지 복사 Job (Pod Identity) | envsubst + kubectl |
+| `test/gpu-smoke.yaml` | GPU 노드 생성 → nvidia-smi 확인 | envsubst + kubectl |
+
+## 순서 (Git Bash, 저장소 루트)
+```bash
+export MSYS_NO_PATHCONV=1
+aws eks update-kubeconfig --region us-east-1 --name llm-platform --profile llm-platform
+
+# 1) Karpenter (시스템 노드에 뜸)
+helm registry logout public.ecr.aws   # 공개 ECR은 비로그인 pull
+helm upgrade --install karpenter oci://public.ecr.aws/karpenter/karpenter --version 1.15.4 \
+  --namespace kube-system -f k8s/karpenter/values.yaml --wait
+kubectl apply -f k8s/karpenter/gpu.yaml
+
+# 2) NVIDIA device plugin (GPU 노드가 생기면 그 위에 뜸)
+helm repo add nvdp https://nvidia.github.io/k8s-device-plugin
+helm upgrade --install nvdp nvdp/nvidia-device-plugin --version 0.20.2 \
+  --namespace kube-system -f k8s/nvidia/values.yaml
+
+# 3) 이미지 미러링 (vLLM v0.35.0, 압축 10 GB: NAT로 받고 NAT로 올림 ≈ 20 GB × $0.045)
+export REGISTRY=547476790396.dkr.ecr.us-east-1.amazonaws.com JOB_SUFFIX=vllm-v0-35-0
+export SRC=docker.io/vllm/vllm-openai:v0.35.0 DST=$REGISTRY/mirror/vllm-openai:v0.35.0
+envsubst '${REGISTRY} ${JOB_SUFFIX} ${SRC} ${DST}' < k8s/tools/image-mirror-job.yaml | kubectl apply -f -
+
+# 4) GPU 확인 (g4dn.xlarge 1대가 생김 → 끝나면 2분 뒤 자동 삭제)
+IMAGE=$DST envsubst '${IMAGE}' < k8s/test/gpu-smoke.yaml | kubectl apply -f -
+```
+
+## 정리
+```bash
+kubectl delete pod gpu-smoke --ignore-not-found
+kubectl delete nodepool gpu          # Karpenter가 만든 노드를 Karpenter가 지움 (destroy 전에 반드시)
+kubectl get nodeclaims               # 비었는지 확인
+# 그다음 infra/eks에서 terraform destroy
+```
+`terraform destroy`를 먼저 하면 Karpenter 컨트롤러가 사라져 GPU EC2가 고아로 남을 수 있다 → 위 순서가 중요.

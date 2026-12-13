@@ -1,0 +1,51 @@
+# Docker Hub → ECR 이미지 복사 Job
+#   init(aws-cli): Pod Identity로 받은 권한으로 ECR 로그인 토큰 → docker config.json (메모리 볼륨, 출력 안 함)
+#   main(crane): config.json으로 ECR에 인증해 레지스트리 간 직접 복사 (로컬 디스크에 풀지 않음, amd64만)
+# 실행: envsubst로 SRC/DST 치환 후 kubectl apply (k8s/README.md)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tools
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: image-mirror      # infra/eks/mirror.tf의 Pod Identity association과 같은 이름
+  namespace: tools
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mirror-${JOB_SUFFIX}
+  namespace: tools
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      serviceAccountName: image-mirror
+      restartPolicy: Never
+      volumes:
+        - name: docker-config
+          emptyDir: { medium: Memory }
+      initContainers:
+        - name: ecr-login
+          image: amazon/aws-cli:2.43.7
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              TOKEN=$(aws ecr get-login-password --region us-east-1)
+              AUTH=$(printf 'AWS:%s' "$TOKEN" | base64 -w0)
+              printf '{"auths":{"%s":{"auth":"%s"}}}' "${REGISTRY}" "$AUTH" > /docker/config.json
+              echo "ecr login ok"
+          volumeMounts: [{ name: docker-config, mountPath: /docker }]
+      containers:
+        - name: crane
+          image: gcr.io/go-containerregistry/crane:v0.22.1
+          args: ["copy", "--platform", "linux/amd64", "--jobs", "4", "${SRC}", "${DST}"]
+          env: [{ name: DOCKER_CONFIG, value: /docker }]
+          volumeMounts: [{ name: docker-config, mountPath: /docker, readOnly: true }]
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { memory: 2Gi }
