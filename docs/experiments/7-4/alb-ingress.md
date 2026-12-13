@@ -19,6 +19,7 @@
 - Ingress 적용 → ALB 주소 할당 14 s
 - 노트북(한국) → ALB(us-east-1): `/healthz` 200, 새 연결 왕복 약 203 ms, 전체 약 400 ms. 키 없음 401, 모델 목록 200, 백엔드 0대 503 `no ready backend`
 - 롤링 재시작: 옛 파드 ALB에서 draining, 새 파드 healthy 확인
+- **처음부터 끝까지** (노트북 → ALB → 라우터 → vLLM sft30m, SFT 프롬프트 Words: dog, park, ball, 80토큰 스트리밍): 정상 생성(park·ball 포함). 첫 호출 TTFB 1.05 s, 이후 평균 427 ms (curl 호출마다 새 연결: TCP 왕복 약 200 ms + 요청 왕복 약 200 ms + 서버 수십 ms) → 한국에서 쓰는 사용자의 지연은 대부분 거리. 서울 리전·CloudFront 등은 비용 대비 범위 밖
 
 ## 겪은 문제
 - **readiness gate가 주입되지 않음**: 웹훅은 파드가 생길 때 그 파드를 가리키는 TargetGroupBinding이 있어야 게이트를 넣음. 라우터 파드가 Ingress보다 먼저 생겨서 빠짐 → Ingress(→ TargetGroupBinding) 다음 라우터 재시작. `bootstrap.sh`에 순서 반영
