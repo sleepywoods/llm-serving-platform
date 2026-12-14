@@ -57,11 +57,27 @@ sft30m 0대 상태에서 ALB로 약 0.7 req/s, 8분 → 319건 모두 503(no_bac
 - 시스템 노드 CPU requests 합 2.84 코어 / 할당 가능 3.86 코어. 노드 1대가 죽으면 남은 1.93 코어에 다 못 올라감
 - = "노드 1대 장애를 견디지 못하는 구성"이라는 실제 신호. E11(장애 주입)에서 확인할 대상. 지금은 조용히 끄지 않고 기록
 
+## Slack 연결 (2026-12-14 오후)
+- 경로: Slack 수신 웹훅 URL → Secrets Manager(`llm-platform/alertmanager-slack-webhook`, infra/registry) → Pod Identity 역할 `llm-platform-alertmanager`(이 비밀만) → Secrets Store CSI 파일 → `slack_configs.api_url_file`
+  - URL이 Git·Helm values·k8s Secret(etcd)·Helm 릴리스 기록 어디에도 없음. 값은 사람이 `Read-Host`로 넣음(명령 기록에도 안 남음)
+- 경로(route): critical·warning → Slack(해소 포함), info·Watchdog → null. group_by [alertname, model, model_name], group_wait 30s, group_interval 5m, repeat_interval 4h
+- 설정 검증: 렌더링한 설정을 실행 중인 Alertmanager의 `amtool check-config`(표준 입력)로 확인 (이미지에 셸 없음)
+- 주의: 비밀에 값이 없으면 CSI 마운트 실패로 Alertmanager가 멈춤 → bootstrap은 값이 있을 때만 적용
+
+| 검증 | 결과 |
+|---|---|
+| 수동 테스트 알림(API POST, 3분 뒤 해소) | 전송 2건(테스트 + 기존 KubeCPUOvercommit), 실패 0 |
+| 0대 모델 시나리오 (09:59:06~10:06:06, 281건) | pending 09:59:48 → NoBackend firing 10:00:55, 5xx 비율 firing 10:04:48 → 해소 10:11:12 |
+| Slack 전송 합계 | 6건, 실패 0 (`alertmanager_notifications_failed_total` 모두 0) |
+
+- 해소 메시지는 해소 시점이 아니라 다음 group_interval(최대 5분) 때 나감 → "끝났다" 알림이 늦을 수 있음
+- 남은 것: Watchdog을 외부 heartbeat로 보내 감시 시스템 자체의 죽음 감지
+
 ## 배운 점
 - 비용은 별도 시스템 없이 "가격표 × 이미 있는 상태 지표"로 만들 수 있음. 단, 상태 지표에 필요한 라벨이 기본으로 꺼져 있을 수 있음(빈 패널을 오래 못 알아챔)
 - 알림 지연 = 수집 간격 + 평가 간격 + rate 창 + for. `for`를 줄이면 빠르지만 순간 튐에 깨움 → 증상별로 다르게(0대 1m, 오류율 5m, 확장 실패 10m, 유휴 30m)
 - 알림 규칙이 발화해도 receiver가 없으면 전달되지 않음 → "알림이 잘 간다"는 Watchdog(항상 발화)으로 경로 전체를 검사해야 함
 
 ## 다음
-- 알림 수신자(이메일·Slack 등) 연결 + Watchdog로 전달 경로 확인
+- Watchdog → 외부 heartbeat 서비스 (감시 시스템 자체의 장애 감지)
 - E8에서 GPU 경로 비용 값 확인, E16(0대 축소 비용 vs 첫 요청 지연)에 비용 패널 사용

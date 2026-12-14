@@ -187,3 +187,4 @@ E9 2단계 + 라우터 모델별 헬스 (2026-12-14): 라우터 /health?model=X(
 7-4 알림 + 비용 패널 (2026-12-14): 기록 규칙으로 가격표(Price List API) × kube_node_labels → 노드·클러스터·모델별 시간당 비용, 100만 토큰당 비용, 빈 GPU 노드 비용. 알림 10개(SLO 2, 대기열·KV, 5xx 비율, 0대 백엔드, 수집 실패, GPU 유휴, 비용 상한, 가격 미등록) + docs/runbook.md. 상세: docs/experiments/7-4/alerts-cost.md
 결과: GPU 0대 \$0.359/h(손 계산과 일치). sft30m 0대에 요청 → LLMModelNoBackend 1분, LLMRouterHighErrorRate 5분 만에 firing, Alertmanager 도착 확인(수신자 null = 전달 안 됨)
 배운 점: kube-state-metrics는 노드·파드 라벨을 기본으로 안 내보냄 → 기존 "GPU 노드" 패널이 계속 비어 있었음. 알림 지연 = 수집 15 s + 평가 30 s + rate 창 + for. 기본 알림 KubeCPUOvercommit = 시스템 노드 1대 장애를 못 견딤(E11 대상)
+7-4 Slack 알림 (2026-12-14): 웹훅 URL을 Secrets Manager + Pod Identity + CSI 파일(api_url_file)로 → Git·values·k8s Secret에 없음. critical·warning만 Slack(해소 포함). 0대 모델 시나리오에서 발화 1분/5분, 해소 트래픽 종료 5분 뒤, 전송 6건 실패 0. 남은 것: Watchdog 외부 heartbeat

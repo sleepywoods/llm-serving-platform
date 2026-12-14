@@ -63,3 +63,10 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 ## LLMNodePriceUnknown
 - 의미: 가격표에 없는 인스턴스 종류의 노드 → 비용 계산에서 빠짐
 - 조치: Price List API로 가격 확인 후 `cost-rules.yaml`의 `llm:instance_price_usd_per_hour`에 추가
+
+## 알림 전달 경로 (Slack)
+- 경로: Prometheus → Alertmanager → Slack `#llm-alerts` (critical·warning, 해소 포함). info·Watchdog은 보내지 않음
+- 전달 실패 확인: Alertmanager `/metrics`의 `alertmanager_notifications_failed_total{integration="slack"}` (reason별: fileReadError = 비밀 마운트 문제, clientError = URL 무효)
+- 웹훅 URL 교체: `put-secret-value` → `kubectl -n monitoring rollout restart statefulset alertmanager-kps-kube-prometheus-stack-alertmanager`
+- 수동 테스트: Alertmanager API `POST /api/v2/alerts`에 `severity=warning` 알림 1건 (endsAt 3분 뒤면 해소 메시지까지 확인)
+- 한계: Watchdog(항상 발화하는 생존 신호)을 외부 heartbeat 서비스로 보내지 않아, Prometheus·Alertmanager 자체가 죽으면 아무 알림도 오지 않음 (남은 과제)

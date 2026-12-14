@@ -51,3 +51,6 @@
 - strict 모드(새 파드 기본 차단), 다른 네임스페이스(monitoring, keda, tools)
 - VPC CNI 권한을 노드 역할에서 Pod Identity로 분리 (infra/eks/eks.tf 주석)
 - 키 교체 자동화(드라이버 rotation + 라우터 파일 재로딩)
+- 키 저장 방식: 지금은 평문 키 목록. 실무형은 키의 해시(SHA-256)만 저장하고 발급 시 한 번만 보여 줌 → Secrets Manager·파드 파일이 새도 키 원문은 안 나감
+- 키 재로딩: 지금은 키를 바꾸면 rollout restart 필요 → 파일 변경 감지(드라이버 rotation 주기) 후 라우터가 다시 읽게
+- 게이트웨이 대안(ADR 후보): API Gateway API 키 + 사용 계획(요청량 제한·할당량), Cognito(사용자 단위 인증). 직접 만든 라우터는 모델 라우팅·least outstanding·스트리밍 지표를 위해 유지, 키 관리만 맡기는 방식 검토
