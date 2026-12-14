@@ -56,7 +56,8 @@ def router_url(tmp_path_factory):
     keys = tmp_path_factory.mktemp("k") / "api-keys"
     keys.write_text("# comment\ntest-key-1\n", encoding="utf-8")
     os.environ.update({
-        "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}"}),
+        # m0: 해석되지 않는 주소 = 0대로 줄인 모델(헤드리스 Service DNS가 NXDOMAIN)
+        "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}", "m0": "scaled-to-zero.invalid:8000"}),
         "ROUTER_API_KEYS_FILE": str(keys),
         "ROUTER_RESOLVE_INTERVAL_S": "0.2",
         "ROUTER_RATE_PER_KEY": "1", "ROUTER_BURST_PER_KEY": "5",
@@ -109,3 +110,13 @@ def test_least_outstanding_pick(router_url):
     assert p.pick(exclude={"b"}) == "c"
     p.inflight["b"] = 5
     assert p.pick() == "c"
+
+
+def test_health_per_model(router_url):
+    """0대 모델(m0)이 있어도 다른 모델과 라우터 전체는 healthy. 0대 모델만 503."""
+    url, _ = router_url
+    r = httpx.get(f"{url}/health")
+    assert r.status_code == 200 and r.json()["models"] == {"m1": True, "m0": False}
+    assert httpx.get(f"{url}/health", params={"model": "m1"}).status_code == 200
+    assert httpx.get(f"{url}/health", params={"model": "m0"}).status_code == 503
+    assert httpx.get(f"{url}/health", params={"model": "nope"}).status_code == 404

@@ -39,12 +39,14 @@ def make_prompt(rng: random.Random, n: int) -> list[int]:
     return [rng.randrange(EOT_ID) for _ in range(n)]
 
 
-async def wait_ready(client: httpx.AsyncClient, base: str, timeout_s: float = 600) -> float:
-    """/health가 200을 줄 때까지 기다린다. 기다린 시간(초)을 돌려준다."""
+async def wait_ready(client: httpx.AsyncClient, base: str, model: str | None = None,
+                     timeout_s: float = 600) -> float:
+    """/health가 200을 줄 때까지 기다린다. 기다린 시간(초)을 돌려준다.
+    model을 주면 /health?model=X: 라우터는 그 모델만 확인(다른 모델이 0대여도 기다리지 않음), vLLM은 쿼리를 무시."""
     t0 = time.perf_counter()
     while True:
         try:
-            r = await client.get(f"{base}/health")
+            r = await client.get(f"{base}/health", params={"model": model} if model else None)
             if r.status_code == 200:
                 return time.perf_counter() - t0
         except httpx.TransportError:
@@ -496,7 +498,7 @@ async def main() -> None:
 
     rng = random.Random(args.seed)
     async with httpx.AsyncClient(timeout=TIMEOUT, limits=LIMITS, headers=HEADERS) as client:
-        waited = await wait_ready(client, args.base)
+        waited = await wait_ready(client, args.base, args.model)
         print(f"ready (waited {waited:.1f}s)")
         if args.mode == "single":
             await run_single(client, args, rng)

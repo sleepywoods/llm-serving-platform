@@ -168,9 +168,20 @@ async def healthz():
 
 
 @app.get("/health")      # 측정 클라이언트(vllm_client.py)가 시작 전에 확인하는 주소
-async def health():
-    ready = all(p.backends for p in POOLS.values())
-    return JSONResponse({"ok": ready}, status_code=200 if ready else 503)
+async def health(model: str | None = None):
+    """모델별 준비 상태.
+    - ?model=X: 그 모델에 Ready 파드가 1개 이상이면 200 (클라이언트는 자기가 쓸 모델만 기다림)
+    - 인자 없음: 어느 모델이든 하나라도 처리 가능하면 200
+    이전에는 "모든 모델"이 준비돼야 200이라, 0대로 줄인 모델(scale to zero) 하나 때문에 라우터 전체가 503이었음.
+    파드 수 대신 준비 여부만 돌려줌 (인증 없는 주소라 내부 규모를 드러내지 않음)."""
+    status = {m: bool(p.backends) for m, p in POOLS.items()}
+    if model is not None:
+        if model not in status:
+            return JSONResponse({"ok": False, "error": f"unknown model: {model}"}, status_code=404)
+        ready = status[model]
+    else:
+        ready = any(status.values())
+    return JSONResponse({"ok": ready, "models": status}, status_code=200 if ready else 503)
 
 
 @app.get("/version")
