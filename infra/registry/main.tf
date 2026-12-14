@@ -173,3 +173,18 @@ resource "aws_secretsmanager_secret" "router_api_keys" {
 output "router_api_keys_secret_arn" {
   value = aws_secretsmanager_secret.router_api_keys.arn
 }
+
+# ---- Alertmanager → Slack 수신 웹훅 URL ----
+# 웹훅 URL은 "이 주소로 POST하면 채널에 글이 올라감" = 비밀번호와 같음 → Git·Helm values·k8s Secret에 두지 않음
+# 값은 Terraform 밖에서 사람이 넣음 (state에 평문으로 남지 않게):
+#   aws secretsmanager put-secret-value --secret-id llm-platform/alertmanager-slack-webhook --secret-string "<URL>"
+# Alertmanager 파드가 Secrets Store CSI로 파일 마운트 → 설정의 api_url_file로 읽음. 요금 월 $0.40
+resource "aws_secretsmanager_secret" "alertmanager_slack_webhook" {
+  name                    = "llm-platform/alertmanager-slack-webhook"
+  description             = "Slack incoming webhook URL for Alertmanager (read via Secrets Store CSI + Pod Identity)"
+  recovery_window_in_days = 7
+}
+
+output "alertmanager_slack_webhook_secret_arn" {
+  value = aws_secretsmanager_secret.alertmanager_slack_webhook.arn
+}

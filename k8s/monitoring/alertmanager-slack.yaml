@@ -1,0 +1,20 @@
+# Alertmanager가 Slack 웹훅 URL을 읽는 방법 (라우터 API 키와 같은 패턴)
+#   Secrets Manager(llm-platform/alertmanager-slack-webhook)
+#     → Secrets Store CSI + AWS 프로바이더가 파드 SA 토큰으로 Pod Identity 역할(llm-platform-alertmanager) 사용
+#     → /etc/alertmanager/slack/webhook-url 파일 (노드 메모리 tmpfs, k8s Secret 없음)
+#     → values.yaml의 slack_configs.api_url_file이 읽음
+# 주의: 비밀에 값이 없으면 마운트가 실패해 Alertmanager 파드가 ContainerCreating에 멈춤 → 값을 먼저 넣고 helm upgrade
+# URL 교체: put-secret-value 후 kubectl -n monitoring rollout restart statefulset alertmanager-kps-kube-prometheus-stack-alertmanager
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: alertmanager-slack-webhook
+  namespace: monitoring
+spec:
+  provider: aws
+  parameters:
+    usePodIdentity: "true"
+    objects: |
+      - objectName: "llm-platform/alertmanager-slack-webhook"
+        objectType: "secretsmanager"
+        objectAlias: "webhook-url"

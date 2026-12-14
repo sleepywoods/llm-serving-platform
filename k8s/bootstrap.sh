@@ -48,6 +48,17 @@ step "Secrets Store CSI 드라이버 + AWS 프로바이더 (ASCP 차트 3.2.0)"
 "$HELM" upgrade --install secrets-provider-aws aws-secrets-manager/secrets-store-csi-driver-provider-aws --version 3.2.0 \
   -n kube-system --wait >/dev/null
 
+step "Alertmanager → Slack (웹훅 URL이 Secrets Manager에 있을 때만)"
+# 값이 없으면 CSI 마운트 실패로 Alertmanager가 멈추므로 건너뜀 (알림은 UI에서만 보임)
+if aws secretsmanager get-secret-value --profile llm-platform --region us-east-1 --secret-id llm-platform/alertmanager-slack-webhook \
+     --query VersionId --output text >/dev/null 2>&1; then
+  kubectl apply -f k8s/monitoring/alertmanager-slack.yaml >/dev/null
+  "$HELM" upgrade kps prometheus-community/kube-prometheus-stack --version 96.2.1 -n monitoring \
+    -f k8s/monitoring/values.yaml -f k8s/monitoring/alertmanager-slack-values.yaml --wait >/dev/null
+else
+  echo "  웹훅 비밀에 값이 없음 → 건너뜀"
+fi
+
 step "KEDA 2.21.1"
 "$HELM" upgrade --install keda kedacore/keda --version 2.21.1 \
   --namespace keda --create-namespace -f k8s/keda/values.yaml --wait >/dev/null

@@ -37,3 +37,34 @@ resource "aws_eks_pod_identity_association" "loadtest" {
   service_account = "loadtest"
   role_arn        = aws_iam_role.router.arn
 }
+
+# ---- Alertmanager → Slack 웹훅 URL 읽기 (비밀은 infra/registry) ----
+# 라우터와 같은 패턴: SA kps-kube-prometheus-stack-alertmanager → Pod Identity → 이 역할 → 비밀 1개만 읽기
+data "aws_secretsmanager_secret" "alertmanager_slack_webhook" {
+  name = "llm-platform/alertmanager-slack-webhook"
+}
+
+resource "aws_iam_role" "alertmanager" {
+  name               = "${local.name}-alertmanager"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity_trust.json
+}
+
+resource "aws_iam_role_policy" "alertmanager" {
+  name = "ReadSlackWebhook"
+  role = aws_iam_role.alertmanager.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = data.aws_secretsmanager_secret.alertmanager_slack_webhook.arn
+    }]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "alertmanager" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = "monitoring"
+  service_account = "kps-kube-prometheus-stack-alertmanager" # kube-prometheus-stack이 만드는 SA 이름
+  role_arn        = aws_iam_role.alertmanager.arn
+}

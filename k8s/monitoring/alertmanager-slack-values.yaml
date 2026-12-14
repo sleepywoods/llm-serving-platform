@@ -1,0 +1,50 @@
+# kube-prometheus-stack 추가 values: Alertmanager → Slack
+# values.yaml과 겹쳐서 적용 (CSI 드라이버·SecretProviderClass가 있고 비밀에 값이 들어간 뒤):
+#   helm upgrade kps prometheus-community/kube-prometheus-stack --version 96.2.1 -n monitoring \
+#     -f k8s/monitoring/values.yaml -f k8s/monitoring/alertmanager-slack-values.yaml --wait
+#
+# 흐름: Prometheus(규칙 발화) → Alertmanager: 묶기(group_by) → 경로(route) → 억제(inhibit) → 수신자(receiver)
+alertmanager:
+  alertmanagerSpec:
+    volumes:
+      - name: slack-webhook
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: alertmanager-slack-webhook   # k8s/monitoring/alertmanager-slack.yaml
+    volumeMounts:
+      - name: slack-webhook
+        mountPath: /etc/alertmanager/slack
+        readOnly: true
+
+  # 차트 기본 config 위에 덮어씀 (맵은 병합, 리스트는 교체). inhibit_rules(critical이면 같은 알림의 warning 숨김)는 기본값 유지
+  config:
+    route:
+      # 같은 알림·같은 모델은 한 메시지로 묶음 (5xx 비율 + 0대 백엔드처럼 원인이 같아도 알림 이름이 다르면 따로)
+      group_by: [alertname, model, model_name]
+      group_wait: 30s        # 첫 발화 후 30초 모아서 보냄 (같은 순간 여러 개를 한 번에)
+      group_interval: 5m     # 묶음에 새 알림이 추가되면 최소 5분 간격으로 갱신
+      repeat_interval: 4h    # 해결 안 되면 4시간마다 다시 (밤새 같은 알림 폭탄 방지)
+      receiver: "null"
+      routes:
+        - matchers: ['alertname = "Watchdog"']        # 항상 발화하는 생존 신호 → Slack에 보내면 소음
+          receiver: "null"
+        - matchers: ['alertname = "InfoInhibitor"']
+          receiver: "null"
+        - matchers: ['severity =~ "critical|warning"']
+          receiver: slack
+        # info는 수신자 없음 → Alertmanager UI·대시보드에서만
+    receivers:
+      - name: "null"
+      - name: slack
+        slack_configs:
+          - api_url_file: /etc/alertmanager/slack/webhook-url   # URL은 파일로만 (설정·Git·k8s Secret에 없음)
+            send_resolved: true                                 # 해소도 알림 → "언제 끝났나"가 채널에 남음
+            color: '{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}{{ else }}good{{ end }}'
+            title: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
+            text: |-
+              {{ range .Alerts }}• *{{ .Labels.severity }}* {{ .Annotations.summary }}
+              {{ if .Annotations.description }}  {{ .Annotations.description }}
+              {{ end }}{{ if .Annotations.runbook }}  런북: https://github.com/sleepywoods/llm-serving-platform/blob/main/{{ .Annotations.runbook }}
+              {{ end }}{{ end }}
