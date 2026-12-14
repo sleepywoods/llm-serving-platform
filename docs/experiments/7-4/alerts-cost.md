@@ -68,7 +68,7 @@ sft30m 0대 상태에서 ALB로 약 0.7 req/s, 8분 → 319건 모두 503(no_bac
 |---|---|
 | 수동 테스트 알림(API POST, 3분 뒤 해소) | 전송 2건(테스트 + 기존 KubeCPUOvercommit), 실패 0 |
 | 0대 모델 시나리오 (09:59:06~10:06:06, 281건) | pending 09:59:48 → NoBackend firing 10:00:55, 5xx 비율 firing 10:04:48 → 해소 10:11:12 |
-| Slack 전송 합계 | 6건, 실패 0 (`alertmanager_notifications_failed_total` 모두 0) |
+| Slack 도착 | 발화 4 + 해소 3 = 7건 모두 도착 (수동 테스트만 한글 깨짐: Windows curl -d 인자가 cp949) |
 
 - 해소 메시지는 해소 시점이 아니라 다음 group_interval(최대 5분) 때 나감 → "끝났다" 알림이 늦을 수 있음
 - 남은 것: Watchdog을 외부 heartbeat로 보내 감시 시스템 자체의 죽음 감지

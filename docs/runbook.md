@@ -69,4 +69,5 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 - 전달 실패 확인: Alertmanager `/metrics`의 `alertmanager_notifications_failed_total{integration="slack"}` (reason별: fileReadError = 비밀 마운트 문제, clientError = URL 무효)
 - 웹훅 URL 교체: `put-secret-value` → `kubectl -n monitoring rollout restart statefulset alertmanager-kps-kube-prometheus-stack-alertmanager`
 - 수동 테스트: Alertmanager API `POST /api/v2/alerts`에 `severity=warning` 알림 1건 (endsAt 3분 뒤면 해소 메시지까지 확인)
+  - Windows에서는 본문을 UTF-8 파일로 만들어 `curl --data-binary @alert.json`으로 보냄. `-d "한글"`은 명령줄 인자가 cp949로 바뀌어 Slack에서 깨짐(2026-12-14 실제로 겪음)
 - 한계: Watchdog(항상 발화하는 생존 신호)을 외부 heartbeat 서비스로 보내지 않아, Prometheus·Alertmanager 자체가 죽으면 아무 알림도 오지 않음 (남은 과제)
