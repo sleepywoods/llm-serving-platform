@@ -1,0 +1,76 @@
+# E9 2단계: 이미지 사전 적재 실험용 GPU EC2NodeClass (gpu.yaml의 EC2NodeClass를 덮어씀, NodePool은 그대로)
+#   차이: 인스턴스 스토어 RAID0 대신 두 번째 EBS(/dev/xvdb)를 /var/lib/containerd에 마운트
+#   - SNAPSHOT_ID 비움      → 빈 볼륨(포맷 후 사용): 스냅샷을 만들 "빌더 노드"
+#   - SNAPSHOT_ID=snap-...  → 이미지가 이미 들어 있는 볼륨: pull 생략 (단, 블록은 첫 읽기 때 S3에서 지연 로딩)
+#   - INIT_RATE=100~300     → EBS가 볼륨 생성 직후 그 속도(MiB/s)로 스냅샷 블록을 미리 채움 (FSR보다 싼 대안, 스냅샷 데이터 GB당 과금)
+# 적용: SNAPSHOT_ID=... INIT_RATE=... envsubst < 이 파일 | kubectl apply -f -   (빈 값이면 sed로 해당 줄 제거, README 참고)
+# 원래대로: kubectl apply -f k8s/karpenter/gpu.yaml
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu
+spec:
+  role: KarpenterNodeRole-llm-platform
+  amiSelectorTerms:
+    - alias: al2023@v20261210
+  subnetSelectorTerms:
+    - tags: { karpenter.sh/discovery: llm-platform }
+  securityGroupSelectorTerms:
+    - tags: { karpenter.sh/discovery: llm-platform }
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 40Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+    - deviceName: /dev/xvdb        # containerd 저장소 (이미지 층). vLLM 이미지 풀린 크기 약 36 GB
+      ebs:
+        volumeSize: 80Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+        snapshotID: ${SNAPSHOT_ID}
+        volumeInitializationRate: ${INIT_RATE}
+  # AL2023: nodeadm-config(기본 설정) → 사용자 스크립트 → nodeadm-run(containerd·kubelet 시작) 순서
+  # 스크립트에서 xvdb를 /var/lib/containerd에 마운트 → containerd가 처음부터 그 볼륨을 씀
+  userData: |
+    MIME-Version: 1.0
+    Content-Type: multipart/mixed; boundary="E9"
+
+    --E9
+    Content-Type: text/x-shellscript; charset="us-ascii"
+
+    #!/bin/bash
+    set -uxo pipefail
+    LOG=/var/log/e9-cache.log
+    echo "start $(date +%s.%N)" >> $LOG
+    DEV=""
+    for i in $(seq 1 60); do      # 볼륨 장치 이름: nitro는 nvmeXn1, udev가 /dev/xvdb 링크를 만듦
+      [ -e /dev/xvdb ] && DEV=$(readlink -f /dev/xvdb) && break
+      for d in /dev/nvme*n1; do
+        n=$(/usr/sbin/ebsnvme-id -b "$d" 2>/dev/null || true)
+        case "$n" in xvdb|/dev/xvdb|sdb|/dev/sdb) DEV=$d;; esac
+      done
+      [ -n "$DEV" ] && break
+      sleep 1
+    done
+    if [ -z "$DEV" ]; then echo "no data volume, using root" >> $LOG; exit 0; fi
+    systemctl stop containerd 2>/dev/null || true
+    if ! blkid "$DEV" >/dev/null 2>&1; then
+      mkfs.xfs -q "$DEV"
+      mkdir -p /mnt/e9 && mount "$DEV" /mnt/e9
+      cp -a /var/lib/containerd/. /mnt/e9/ && umount /mnt/e9   # AMI에 원래 있던 내용 유지
+      echo "formatted blank $DEV" >> $LOG
+    else
+      echo "existing fs on $DEV (snapshot)" >> $LOG
+    fi
+    mount -o noatime "$DEV" /var/lib/containerd
+    echo "mounted $(date +%s.%N) $(df -h /var/lib/containerd | tail -1)" >> $LOG
+    --E9--
+  metadataOptions:
+    httpTokens: required
+    httpPutResponseHopLimit: 1
+  tags:
+    Project: llm-serving-platform
+    Stage: 7-4
