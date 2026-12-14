@@ -1,0 +1,10 @@
+default ns 파드 → vLLM sft30m:8000           OK
+serving 아무 파드 → vLLM :8000             OK
+serving loadtest 라벨 → vLLM :8000           OK
+default ns 파드 → router:80 (/healthz)       OK
+monitoring ns 파드 → vLLM /metrics           OK
+router 파드 → http://sft30m-pods.serving.svc.cluster.local:8000/health OK
+router 파드 → https://checkip.amazonaws.com  OK
+노트북 → ALB → router → vLLM (생성)   HTTP 200
+파드 상태 router-86744b694f-fbrdf            1/1 restarts=0
+파드 상태 sft30m-6b4655bcd8-mrnlx            1/1 restarts=0

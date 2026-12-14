@@ -114,6 +114,11 @@ resource "aws_eks_addon" "this" {
   cluster_name                = aws_eks_cluster.this.name
   addon_name                  = each.value
   resolve_conflicts_on_create = "OVERWRITE" # 클러스터 생성 때 깔린 기본 버전을 관리형으로 넘겨받음
+  resolve_conflicts_on_update = "OVERWRITE"
+  # 보안: VPC CNI의 네트워크 정책 에이전트(eBPF)를 켜야 NetworkPolicy가 실제로 적용됨
+  #   (끄면 NetworkPolicy 객체는 만들어지지만 아무것도 막지 않음 = 조용한 실패)
+  #   standard 모드: 정책이 없는 파드는 전부 허용, 정책이 선택한 파드만 제한
+  configuration_values = each.value == "vpc-cni" ? jsonencode({ enableNetworkPolicy = "true" }) : null
 
   depends_on = [aws_eks_node_group.system]
 }

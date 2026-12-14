@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # 클러스터 안 구성 요소를 한 번에 복원한다 (infra/eks terraform apply 직후, Git Bash, 저장소 루트에서)
-#   bash k8s/bootstrap.sh <라우터 이미지 태그> <API 키 파일 경로(git 밖)>
+#   bash k8s/bootstrap.sh <라우터 이미지 태그> [API 키 파일 경로(git 밖)]
+#   키 파일을 주면 Secrets Manager(llm-platform/router-api-keys)에 새 버전으로 넣음. 이미 있으면 생략 가능
 # - GPU는 띄우지 않는다: sft30m은 replicas 0 + KEDA 일시 정지(0대)로 올림. 실험할 때 README의 "재개"로 1대
 # - 이미지 미러링은 하지 않는다: ECR(infra/registry)은 destroy 대상이 아니라 이미 있음
 # - 단계별 소요 시간을 출력 (재현성 기록용)
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 ROUTER_TAG=$1
-KEY_FILE=$2
+KEY_FILE=${2:-}
 HELM=${HELM:-$(command -v helm || ls "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Helm.Helm_*/*/helm.exe | head -1)}
 T0=$(date +%s)
 step() { echo "[$(( $(date +%s) - T0 ))s] $*"; }
@@ -41,6 +42,11 @@ step "AWS Load Balancer Controller 3.7.1"
 "$HELM" upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller --version 3.7.1 \
   -n kube-system -f k8s/lbc/values.yaml --set vpcId="$(cd infra/eks && terraform output -raw vpc_id)" --wait >/dev/null
 
+step "Secrets Store CSI 드라이버 + AWS 프로바이더 (ASCP 차트 3.2.0)"
+"$HELM" repo add aws-secrets-manager https://aws.github.io/secrets-store-csi-driver-provider-aws --force-update >/dev/null
+"$HELM" upgrade --install secrets-provider-aws aws-secrets-manager/secrets-store-csi-driver-provider-aws --version 3.2.0 \
+  -n kube-system --wait >/dev/null
+
 step "KEDA 2.21.1"
 "$HELM" upgrade --install keda kedacore/keda --version 2.21.1 \
   --namespace keda --create-namespace -f k8s/keda/values.yaml --wait >/dev/null
@@ -55,10 +61,15 @@ step "서빙 gpt2-xl (replicas 0, 모델은 S3에서 스트리밍)"
 sed 's/^  replicas: 1$/  replicas: 0/' k8s/serving/gpt2-xl.yaml | kubectl apply -f - >/dev/null
 
 step "라우터 ($ROUTER_TAG)"
-kubectl -n serving create secret generic router-api-keys --from-file=api-keys="$KEY_FILE" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+if [ -n "$KEY_FILE" ]; then   # 값은 출력하지 않음
+  aws secretsmanager put-secret-value --profile llm-platform --region us-east-1 \
+    --secret-id llm-platform/router-api-keys --secret-string "file://$KEY_FILE" >/dev/null
+fi
 ROUTER_TAG=$ROUTER_TAG envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f - >/dev/null
 kubectl -n serving rollout status deploy/router --timeout=180s >/dev/null
+
+step "NetworkPolicy (serving: 들어오는 트래픽 기본 차단, 라우터 나가는 트래픽 제한)"
+kubectl apply -f k8s/security/networkpolicy.yaml >/dev/null
 
 step "Ingress (ALB, 내 IP만) + readiness gate"
 # readiness gate는 파드가 생길 때 웹훅이 넣는데, 그때 TargetGroupBinding이 있어야 함 → Ingress 뒤 라우터 재시작

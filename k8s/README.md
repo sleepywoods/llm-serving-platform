@@ -13,6 +13,8 @@
 | `tools/model-mirror-job.yaml` + `tools/model_mirror.py` | HF → S3 모델 복사 (sha256 검증, manifest) | configmap + envsubst + kubectl |
 | `lbc/values.yaml` | AWS Load Balancer Controller 3.7.1 (Ingress → ALB) | helm |
 | `router/ingress.yaml` | 라우터 외부 진입 ALB (내 IP/32만, HTTP) | envsubst + kubectl |
+| `security/networkpolicy.yaml` | serving 네트워크 정책 (기본 차단 + 허용 경로) | kubectl |
+| `karpenter/gpu-ebs-cache.yaml` | E9 실험용: containerd를 EBS(스냅샷) 볼륨에 | sed + kubectl |
 | `bootstrap.sh` | 위 전부를 순서대로 복원 (GPU는 0대로) | bash |
 
 ## 순서 (Git Bash, 저장소 루트)
@@ -55,7 +57,7 @@ kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 ```
 
 ## 복원 (destroy 후 다시 만들 때)
-`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> <API 키 파일>` (약 20분 + 4분)
+`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> [API 키 파일]` (약 20분 + 4분)
 
 ## 정리
 ```bash
@@ -70,13 +72,20 @@ kubectl get nodeclaims               # 비었는지 확인
 destroy가 서브넷 DependencyViolation으로 멈추면: VPC 안 `available` 상태 ENI(`aws-K8S-i-...`, 종료된 노드의 VPC CNI 것)와 남은 보안 그룹을 확인해 지우고 다시 destroy
 
 ## 라우터 (k8s/router/router.yaml)
-API 키는 git 밖에서 만든다 (출력하지 말 것):
+API 키 원본은 Secrets Manager `llm-platform/router-api-keys` (infra/registry). 키는 git 밖에서 만들고 출력하지 않는다:
 ```
 python -c "import secrets;print('sk-'+secrets.token_urlsafe(32))" > <scratch>/router-api-key
-kubectl -n serving create secret generic router-api-keys --from-file=api-keys=<scratch>/router-api-key
+aws secretsmanager put-secret-value --profile llm-platform --secret-id llm-platform/router-api-keys --secret-string file://<scratch>/router-api-key
 ROUTER_TAG=<git sha> envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f -
 ```
-부하 테스트를 라우터 경유로: `BASE=http://router.serving` (Job이 Secret에서 LLM_API_KEY를 읽음)
+- 파드(SA router) → Pod Identity → Secrets Store CSI 드라이버 + AWS 프로바이더가 `/etc/router/api-keys`로 마운트 (쿠버네티스 Secret 없음)
+- 키 교체: `put-secret-value` → `kubectl -n serving rollout restart deploy/router` (라우터는 시작할 때만 읽음, 드라이버 자동 갱신 끔)
+- 부하 테스트를 라우터 경유로: `BASE=http://router.serving` (Job의 SA loadtest가 같은 비밀을 마운트해 LLM_API_KEY로 씀)
+
+## 네트워크 정책 (k8s/security/networkpolicy.yaml)
+- serving 들어오는 트래픽 기본 차단. 허용: ALB(퍼블릭 서브넷)·loadtest·monitoring → router:8080, router·loadtest·monitoring → vLLM:8000
+- 라우터 나가는 트래픽은 DNS와 vLLM만. 확인: `bash k8s/security/np-test.sh <ALB 주소> <키 파일>`
+- 새 파드가 vLLM에 직접 붙어야 하면 라벨 `app: loadtest`를 주거나 정책에 추가 (아니면 조용히 연결 시간 초과)
 
 ## KEDA 일시 정지 / 재개
 - 정지(GPU 0대): `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas="0" --overwrite`
