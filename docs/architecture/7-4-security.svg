@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 900" font-family="Malgun Gothic, 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C62828"/></marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C05A00"/></marker>
+  </defs>
+  <rect width="1400" height="900" fill="#fff"/>
+  <text x="20" y="32" font-size="20" font-weight="bold">7-4 보안 구조: 겹겹이 막기 (defense in depth)</text>
+  <text x="20" y="54" font-size="13" fill="#555">네트워크 = "누가 닿을 수 있나" · 앱(API 키) = "누가 써도 되나" · IAM = "파드가 AWS에서 무엇을 할 수 있나"</text>
+
+  <!-- 요청 경로 (왼쪽) -->
+  <g>
+    <rect x="40" y="80" width="230" height="56" rx="8" fill="#F7F7F7" stroke="#555"/>
+    <text x="155" y="104" text-anchor="middle" font-weight="bold">사용자 앱 / 내 노트북</text>
+    <text x="155" y="123" text-anchor="middle" font-size="12">Authorization: Bearer sk-…</text>
+
+    <rect x="40" y="200" width="230" height="56" rx="8" fill="#F1EAFF" stroke="#8C4FFF" stroke-width="2"/>
+    <text x="155" y="224" text-anchor="middle" font-weight="bold">ALB (퍼블릭 서브넷)</text>
+    <text x="155" y="243" text-anchor="middle" font-size="12">target-type ip</text>
+
+    <rect x="40" y="320" width="230" height="70" rx="8" fill="#FFF7E0" stroke="#C99A00" stroke-width="2"/>
+    <text x="155" y="344" text-anchor="middle" font-weight="bold">router 파드 :8080</text>
+    <text x="155" y="363" text-anchor="middle" font-size="12">키 검사 · 키별 429 · 요청 검증</text>
+    <text x="155" y="380" text-anchor="middle" font-size="12">SA router</text>
+
+    <rect x="40" y="470" width="230" height="70" rx="8" fill="#FDEDEA" stroke="#D13212" stroke-width="2"/>
+    <text x="155" y="494" text-anchor="middle" font-weight="bold">vLLM 파드 :8000</text>
+    <text x="155" y="513" text-anchor="middle" font-size="12">sft30m · gpt2-xl</text>
+    <text x="155" y="530" text-anchor="middle" font-size="12">자체 인증 없음</text>
+
+    <line x1="155" y1="136" x2="155" y2="198" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+    <line x1="155" y1="256" x2="155" y2="318" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+    <line x1="155" y1="390" x2="155" y2="468" stroke="#333" stroke-width="2.5" marker-end="url(#a)"/>
+  </g>
+
+  <!-- 번호 방패 -->
+  <g font-size="12">
+    <circle cx="300" cy="167" r="14" fill="#1F4E8C"/><text x="300" y="172" text-anchor="middle" fill="#fff" font-weight="bold">1</text>
+    <text x="322" y="161" font-weight="bold">ALB 보안 그룹</text>
+    <text x="322" y="178">내 IP/32 → :80만 (지금은 학습용. 공개 시 0.0.0.0/0 + 키가 정문)</text>
+
+    <circle cx="300" cy="287" r="14" fill="#1F4E8C"/><text x="300" y="292" text-anchor="middle" fill="#fff" font-weight="bold">2</text>
+    <text x="322" y="281" font-weight="bold">NetworkPolicy router-ingress</text>
+    <text x="322" y="298">퍼블릭 서브넷 3개(ALB) · loadtest · monitoring → :8080만</text>
+
+    <circle cx="300" cy="355" r="14" fill="#C99A00"/><text x="300" y="360" text-anchor="middle" fill="#fff" font-weight="bold">3</text>
+    <text x="322" y="349" font-weight="bold">API 키 (애플리케이션)</text>
+    <text x="322" y="366">허용 목록에 없으면 401 · 키마다 초당 요청 수 제한(429)</text>
+
+    <circle cx="300" cy="430" r="14" fill="#1F4E8C"/><text x="300" y="435" text-anchor="middle" fill="#fff" font-weight="bold">5</text>
+    <text x="322" y="424" font-weight="bold">NetworkPolicy router-egress</text>
+    <text x="322" y="441">라우터가 나갈 수 있는 곳: DNS(53) · vLLM(8000)만 → 뚫려도 외부로 못 나감</text>
+
+    <circle cx="300" cy="505" r="14" fill="#1F4E8C"/><text x="300" y="510" text-anchor="middle" fill="#fff" font-weight="bold">6</text>
+    <text x="322" y="499" font-weight="bold">NetworkPolicy vllm-ingress (+ default-deny-ingress)</text>
+    <text x="322" y="516">router · loadtest · monitoring → :8000만. 그 외 파드는 연결 시간 초과</text>
+  </g>
+
+  <!-- 차단되는 우회 경로 -->
+  <rect x="40" y="600" width="230" height="60" rx="8" fill="#FFF" stroke="#C62828" stroke-dasharray="6 3"/>
+  <text x="155" y="624" text-anchor="middle" font-weight="bold" fill="#C62828">다른 파드 (뚫렸거나 실수)</text>
+  <text x="155" y="643" text-anchor="middle" font-size="12" fill="#C62828">default 네임스페이스 등</text>
+  <path d="M270,620 C330,620 330,540 272,525" fill="none" stroke="#C62828" stroke-width="2" stroke-dasharray="6 3" marker-end="url(#r)"/>
+  <text x="335" y="585" font-size="12" fill="#C62828" font-weight="bold">✕ 키 없이 vLLM 직접 = 라우터 우회 → 6이 막음</text>
+  <path d="M270,355 C320,330 330,250 380,230" fill="none" stroke="#C62828" stroke-width="0" />
+
+  <!-- IAM / 비밀 (오른쪽) -->
+  <rect x="860" y="80" width="520" height="430" rx="10" fill="#F5F9FF" stroke="#2E73B8" stroke-width="2"/>
+  <text x="880" y="106" font-weight="bold" fill="#1F4E8C">4  비밀 보관 + 파드 권한 (IAM · Pod Identity)</text>
+  <g font-size="12">
+    <rect x="880" y="120" width="480" height="62" rx="6" fill="#FFF3E6" stroke="#E07B00"/>
+    <text x="892" y="140" font-weight="bold">Secrets Manager: llm-platform/router-api-keys</text>
+    <text x="892" y="158">허용 키 목록 (원본 1곳, CloudTrail로 접근 기록)</text>
+    <text x="892" y="174">값은 Terraform에 넣지 않음 (state에 평문으로 남기 때문)</text>
+
+    <rect x="880" y="200" width="480" height="96" rx="6" fill="#fff" stroke="#7F95B0"/>
+    <text x="892" y="220" font-weight="bold">파드가 뜰 때 (요청마다 아님)</text>
+    <text x="892" y="239">① kubelet → 노드의 Secrets Store CSI 드라이버 + AWS 프로바이더</text>
+    <text x="892" y="257">② 파드의 SA 토큰 → Pod Identity → 역할 llm-platform-router 임시 자격 증명</text>
+    <text x="892" y="275">③ GetSecretValue → 노드 메모리(tmpfs) 파일 /etc/router/api-keys</text>
+    <text x="892" y="291" fill="#555">쿠버네티스 Secret·etcd에는 값이 없음</text>
+
+    <text x="880" y="322" font-weight="bold">Pod Identity 역할 (파드 SA마다 하나, 필요한 것만)</text>
+    <rect x="880" y="332" width="480" height="168" rx="6" fill="#fff" stroke="#7F95B0"/>
+    <text x="892" y="352">kube-system/karpenter → EC2 노드 생성·삭제 (태그로 범위 제한)</text>
+    <text x="892" y="372">kube-system/aws-load-balancer-controller → ALB·타깃 그룹</text>
+    <text x="892" y="392">serving/router, serving/loadtest → 비밀 1개 읽기</text>
+    <text x="892" y="412">serving/model-reader (gpt2-xl) → S3 models/* 읽기</text>
+    <text x="892" y="432">tools/model-mirror → S3 models/* 쓰기만</text>
+    <text x="892" y="452">tools/image-mirror → ECR push</text>
+    <text x="892" y="476" fill="#555">노드 IMDS hop limit 1 → 파드는 노드 역할을 빌려 쓸 수 없음</text>
+    <text x="892" y="493" fill="#555">장기 액세스 키 0개 (로컬도 aws login 임시 자격 증명)</text>
+  </g>
+  <path d="M858,250 C700,250 400,330 272,352" fill="none" stroke="#C05A00" stroke-width="2" stroke-dasharray="6 3" marker-end="url(#o)"/>
+  <text x="560" y="268" font-size="12" fill="#C05A00">키 파일 마운트</text>
+
+  <!-- 클러스터 접근 -->
+  <rect x="860" y="530" width="520" height="130" rx="10" fill="#F5F9FF" stroke="#2E73B8" stroke-width="2"/>
+  <text x="880" y="556" font-weight="bold" fill="#1F4E8C">클러스터·계정 접근</text>
+  <g font-size="12">
+    <text x="880" y="578">EKS API 공개 주소: 내 IP만 · 인증 모드 API(access entry)</text>
+    <text x="880" y="598">GPU 노드: taint로 GPU 파드만 · SSH 없음(SSM Session Manager)</text>
+    <text x="880" y="618">S3 버킷: 퍼블릭 접근 전부 차단 · ACL 비활성(소유자 강제)</text>
+    <text x="880" y="638">Terraform: allowed_account_ids로 다른 계정 실수 방지 · state는 git 밖</text>
+  </g>
+
+  <!-- 결론 박스 -->
+  <rect x="40" y="700" width="1340" height="170" rx="10" fill="#FAFAFA" stroke="#999"/>
+  <text x="60" y="728" font-weight="bold">왜 키와 네트워크 정책이 둘 다 필요한가</text>
+  <g font-size="13">
+    <text x="60" y="754">· 키 검사(3)는 라우터에서만 일어나고 vLLM(:8000)은 누가 보냈든 처리한다 → vLLM에 직접 닿을 수 있으면 키·429가 무의미</text>
+    <text x="60" y="778">· 6이 "라우터를 거치지 않는 길"을 막아 모든 요청이 3을 지나게 만든다 (정문 경비 + 뒷문 잠금)</text>
+    <text x="60" y="802">· 5는 인터넷에 노출된 유일한 파드(라우터)가 뚫려도 다른 곳으로 옮겨 가지 못하게 한다</text>
+    <text x="60" y="826">· 4는 키 원본을 클러스터 밖에 두고, 그 키를 읽을 수 있는 파드를 IAM으로 한정한다</text>
+    <text x="60" y="852" fill="#555">남은 것: vLLM 나가는 트래픽 제한 · 다른 네임스페이스 정책 · VPC CNI 권한 분리 · HTTPS(ACM) · 키 해시 저장·자동 재로딩</text>
+  </g>
+</svg>
