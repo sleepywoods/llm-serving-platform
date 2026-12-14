@@ -1,0 +1,405 @@
+# Grafana 대시보드 ConfigMap (생성 파일: 직접 고치지 말고 make_cost_dashboard.py를 고친 뒤 다시 실행)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-llm-cost
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  llm-cost.json: |
+    {
+      "uid": "llm-cost",
+      "title": "LLM serving cost (7-4)",
+      "schemaVersion": 39,
+      "refresh": "30s",
+      "time": {
+        "from": "now-3h",
+        "to": "now"
+      },
+      "tags": [
+        "llm-serving-platform"
+      ],
+      "panels": [
+        {
+          "type": "stat",
+          "title": "지금 시간당 비용",
+          "description": "고정(EKS·NAT·ALB) + 떠 있는 모든 노드 × 온디맨드 가격",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 3
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "area"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:cluster_hourly_cost_usd",
+              "instant": false
+            }
+          ],
+          "id": 1
+        },
+        {
+          "type": "stat",
+          "title": "이 구간에 쓴 비용",
+          "description": "대시보드 시간 범위 동안 누적. EBS·S3·데이터 전송 요금 제외 → Cost Explorer보다 약간 낮음",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 3
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "area"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "avg_over_time(llm:cluster_hourly_cost_usd[$__range]) * $__range_s / 3600",
+              "instant": false
+            }
+          ],
+          "id": 2
+        },
+        {
+          "type": "stat",
+          "title": "이 구간 GPU 비용",
+          "description": "GPU NodePool 노드 비용만",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 3
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "area"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "avg_over_time(sum(llm:node_hourly_cost_usd{nodepool=\"gpu\"}) or vector(0)[$__range]) * $__range_s / 3600",
+              "instant": false
+            }
+          ],
+          "id": 3
+        },
+        {
+          "type": "stat",
+          "title": "이 구간 빈 GPU 노드 비용",
+          "description": "GPU 파드가 없는 GPU 노드 = 부팅 중(파드 배치 전) + 삭제 대기(WhenEmpty 2분). 콜드 스타트·정리 정책의 비용",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 3
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value",
+            "graphMode": "area"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "avg_over_time(llm:gpu_unallocated_hourly_cost_usd[$__range]) * $__range_s / 3600",
+              "instant": false
+            }
+          ],
+          "id": 4
+        },
+        {
+          "type": "timeseries",
+          "title": "시간당 비용 구성 (쌓음)",
+          "description": "맨 위 선이 '지금 시간당 비용'과 같아야 함(검산). 스케일아웃 시 계단처럼 오름",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 5,
+            "w": 12,
+            "h": 9
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "fillOpacity": 60,
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:fixed_hourly_cost_usd",
+              "legendFormat": "고정: EKS + NAT + ALB"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(llm:node_hourly_cost_usd{nodepool=\"\"})",
+              "legendFormat": "시스템 노드"
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:model_hourly_cost_usd",
+              "legendFormat": "GPU: {{model}}"
+            },
+            {
+              "refId": "D",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:gpu_unallocated_hourly_cost_usd",
+              "legendFormat": "GPU: 빈 노드"
+            }
+          ],
+          "id": 5
+        },
+        {
+          "type": "timeseries",
+          "title": "모델별 100만 출력 토큰당 비용",
+          "description": "모델 GPU 비용 ÷ 실제 생성 토큰. 7-2 표의 값은 사용률 100% 극한이라 이보다 낮음. 요청이 적으면 이 값이 치솟음 = 유휴 비용이 토큰당 비용으로 드러남 (E16)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 5,
+            "w": 12,
+            "h": 9
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "fillOpacity": 10,
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:model_cost_per_1m_tokens_usd",
+              "legendFormat": "{{model}}"
+            }
+          ],
+          "id": 6
+        },
+        {
+          "type": "timeseries",
+          "title": "모델별 생성 토큰/s vs 시간당 비용",
+          "description": "비용은 노드가 떠 있는 동안 일정, 토큰은 부하에 따라 변함. 두 선의 간격 = 효율",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 14,
+            "w": 12,
+            "h": 9
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "fillOpacity": 10,
+                "stacking": {
+                  "mode": "none"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:model_generation_tokens:rate5m",
+              "legendFormat": "tok/s {{model}}"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:model_hourly_cost_usd * 1000",
+              "legendFormat": "비용 ×1000 $/h {{model}}"
+            }
+          ],
+          "id": 7
+        },
+        {
+          "type": "table",
+          "title": "노드별 시간당 비용",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "가격표에 없는 인스턴스 종류는 여기 안 나옴 → LLMNodePriceUnknown 알림",
+          "gridPos": {
+            "x": 12,
+            "y": 14,
+            "w": 12,
+            "h": 9
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 4
+            },
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true
+          },
+          "transformations": [
+            {
+              "id": "labelsToFields",
+              "options": {
+                "mode": "columns"
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true
+                }
+              }
+            }
+          ],
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "llm:node_hourly_cost_usd",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "id": 8
+        }
+      ]
+    }

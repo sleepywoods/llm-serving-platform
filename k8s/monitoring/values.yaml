@@ -31,6 +31,14 @@ grafana:
       enabled: true
       searchNamespace: ALL
 
+# kube-state-metrics는 기본으로 노드·파드 라벨을 지표로 내보내지 않음(카디널리티 보호) → 필요한 라벨만 허용
+# 비용 계산에 인스턴스 종류·용량 유형(온디맨드/Spot)·NodePool, 모델 구분에 파드 app 라벨이 필요
+#   kube_node_labels{label_node_kubernetes_io_instance_type="g5.xlarge", ...}, kube_pod_labels{label_app="gpt2-xl"}
+kube-state-metrics:
+  metricLabelsAllowlist:
+    - nodes=[node.kubernetes.io/instance-type,karpenter.sh/capacity-type,eks.amazonaws.com/capacityType,karpenter.sh/nodepool,topology.kubernetes.io/zone]
+    - pods=[app]
+
 alertmanager:
   alertmanagerSpec:
     resources:

@@ -184,3 +184,6 @@ E9 2단계 + 라우터 모델별 헬스 (2026-12-14): 라우터 /health?model=X(
 배운 점: "이미지가 이미 있음"이 빠름을 뜻하지 않음(스냅샷 블록은 첫 읽기 때 S3에서 옴). 지연 로딩은 pull보다 나쁠 수 있고, 초기화 속도 지정(저렴)이 FSR(상시 요금)의 대부분 효과를 냄. 노드 Ready도 데몬셋 이미지 지연 로딩으로 41 → 64~90 s
 7-4 보안 1차 (2026-12-14): 라우터 API 키를 Secrets Manager(infra/registry) + Secrets Store CSI(ASCP 3.2.0, Pod Identity)로 → 쿠버네티스 Secret 제거, 키 200/401 확인. VPC CNI 네트워크 정책 에이전트 켜고 serving 기본 차단 + 허용 경로(ALB 퍼블릭 서브넷·loadtest·monitoring → router, router·loadtest·monitoring → vLLM), 라우터 나가는 트래픽은 DNS·vLLM만. 적용 전/후 검사로 우회 경로 4개 차단·정상 경로 유지 확인. 상세: docs/experiments/7-4/security.md
 배운 점: enableNetworkPolicy 없이는 NetworkPolicy가 조용히 무효. 위반은 오류가 아니라 시간 초과로 보임 → 전/후 검사 스크립트. 지운 Secret을 optional로 읽던 부하 테스트 Job처럼 놓친 의존 경로 찾기가 핵심
+7-4 알림 + 비용 패널 (2026-12-14): 기록 규칙으로 가격표(Price List API) × kube_node_labels → 노드·클러스터·모델별 시간당 비용, 100만 토큰당 비용, 빈 GPU 노드 비용. 알림 10개(SLO 2, 대기열·KV, 5xx 비율, 0대 백엔드, 수집 실패, GPU 유휴, 비용 상한, 가격 미등록) + docs/runbook.md. 상세: docs/experiments/7-4/alerts-cost.md
+결과: GPU 0대 \$0.359/h(손 계산과 일치). sft30m 0대에 요청 → LLMModelNoBackend 1분, LLMRouterHighErrorRate 5분 만에 firing, Alertmanager 도착 확인(수신자 null = 전달 안 됨)
+배운 점: kube-state-metrics는 노드·파드 라벨을 기본으로 안 내보냄 → 기존 "GPU 노드" 패널이 계속 비어 있었음. 알림 지연 = 수집 15 s + 평가 30 s + rate 창 + for. 기본 알림 KubeCPUOvercommit = 시스템 노드 1대 장애를 못 견딤(E11 대상)

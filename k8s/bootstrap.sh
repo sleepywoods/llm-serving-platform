@@ -35,7 +35,8 @@ step "kube-prometheus-stack 96.2.1 + DCGM 4.10.0 + PodMonitor + 대시보드"
   --namespace monitoring --create-namespace -f k8s/monitoring/values.yaml --wait >/dev/null
 "$HELM" upgrade --install dcgm gpu-helm-charts/dcgm-exporter --version 4.10.0 \
   --namespace monitoring -f k8s/monitoring/dcgm-values.yaml >/dev/null
-kubectl apply -f k8s/monitoring/dashboards/vllm-dashboard.yaml >/dev/null
+kubectl apply -f k8s/monitoring/dashboards/vllm-dashboard.yaml -f k8s/monitoring/dashboards/cost-dashboard.yaml >/dev/null
+kubectl apply -f k8s/monitoring/rules/ >/dev/null   # 비용 기록 규칙 + 알림 규칙 (PrometheusRule)
 
 step "AWS Load Balancer Controller 3.7.1"
 "$HELM" repo add eks https://aws.github.io/eks-charts --force-update >/dev/null

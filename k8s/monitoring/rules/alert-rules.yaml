@@ -1,0 +1,116 @@
+# 알림 규칙 (alerting rules)
+#
+# 설계 원칙
+#   - 사용자가 느끼는 증상(SLO 위반, 오류율)을 먼저 알림 → 원인(대기열, KV 캐시, 타깃 다운)은 보조 알림·대시보드로 추적
+#   - for: 조건이 그 시간 동안 계속 참이어야 발화(pending → firing). 순간 튐(스파이크)으로 깨우지 않기 위함
+#   - 기준값 출처: SLO 보통(p95 TTFT ≤ 500 ms, TPOT ≤ 50 ms, 7-2), 콜드 스타트 약 6분(E9), 빈 노드 정리 2분(Karpenter)
+#   - severity: critical = 지금 사용자가 실패를 겪음 / warning = 곧 문제 또는 돈 낭비 / info = 참고
+# 흐름: Prometheus가 규칙 평가 → 발화하면 Alertmanager로 전송 → 묶기(group)·억제(inhibit)·경로(route) → 수신자(receiver)
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: llm-slo
+      rules:
+        # 요청이 없으면 histogram_quantile이 NaN → 비교가 거짓 → 트래픽 없을 때 오탐 없음
+        - alert: LLMTTFTSLOBreach
+          expr: |
+            histogram_quantile(0.95, sum by (le, model_name) (rate(vllm:time_to_first_token_seconds_bucket[5m]))) > 0.5
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model_name }} TTFT p95 {{ $value | humanizeDuration }} > 500 ms (5분 지속)"
+            description: "대기열(waiting)·KV 캐시·파드 수를 대시보드에서 확인. 확장 중이면 콜드 스타트(약 6분) 동안 지속될 수 있음"
+            runbook: "docs/runbook.md#llmttftslobreach"
+        - alert: LLMTPOTSLOBreach
+          expr: |
+            histogram_quantile(0.95, sum by (le, model_name) (rate(vllm:request_time_per_output_token_seconds_bucket[5m]))) > 0.05
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model_name }} TPOT p95 {{ $value | humanizeDuration }} > 50 ms (5분 지속)"
+            description: "동시 요청 수(running)가 N*를 넘었는지, GPU DRAM 사용률이 포화인지 확인"
+            runbook: "docs/runbook.md#llmtpotslobreach"
+        # 대기열: KEDA 기준(running+waiting 48)을 넘고 max-num-seqs(64)까지 차야 waiting이 생김 = 포화
+        # 콜드 스타트 약 6분보다 길게 지속되면 "확장이 따라잡지 못함"(할당량·용량 부족·maxReplicaCount 한도)
+        - alert: LLMQueueNotDraining
+          expr: sum by (model_name) (vllm:num_requests_waiting) > 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model_name }} 대기 요청이 10분째 남아 있음 (확장 실패 의심)"
+            description: "kubectl get nodeclaims / pending 파드 이벤트(InsufficientInstanceCapacity, vCPU 할당량), KEDA maxReplicaCount 확인"
+            runbook: "docs/runbook.md#llmqueuenotdraining"
+        - alert: LLMKVCacheSaturated
+          expr: max by (model_name, pod) (vllm:kv_cache_usage_perc) > 0.9
+          for: 5m
+          labels: { severity: info }
+          annotations:
+            summary: "{{ $labels.pod }} KV 캐시 {{ $value | humanizePercentage }} (5분 지속): 새 요청이 대기하거나 선점됨"
+
+    - name: llm-availability
+      rules:
+        # 라우터가 응답한 요청 중 5xx 비율. 502(백엔드 연결 실패), 503(백엔드 없음) 포함
+        - alert: LLMRouterHighErrorRate
+          expr: |
+            sum by (model) (rate(router_requests_total{code=~"5.."}[5m]))
+            / sum by (model) (rate(router_requests_total[5m])) > 0.05
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ $labels.model }} 라우터 5xx 비율 {{ $value | humanizePercentage }} > 5% (5분 지속)"
+            description: "router_rejected_total{reason} · router_upstream_errors_total로 원인 구분 (no_backend = 0대, 502 = 파드 종료·재시작)"
+            runbook: "docs/runbook.md#llmrouterhigherrorrate"
+        # 0대(scale to zero)인 모델에 요청이 들어옴 → KEDA는 지표가 없어 0에서 못 늘림(E9 기록) → 사람이 scale 필요
+        - alert: LLMModelNoBackend
+          expr: |
+            (max by (model) (router_backends) == 0)
+            and on (model) (sum by (model) (rate(router_rejected_total{reason="no_backend"}[5m])) > 0)
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model }} 백엔드 0대인데 요청이 들어와 503으로 거절 중"
+            description: "kubectl scale deploy/<모델> -n serving --replicas=1 (KEDA는 0대에서 스스로 깨우지 못함)"
+            runbook: "docs/runbook.md#llmmodelnobackend"
+        # serving 네임스페이스의 수집 대상(vLLM·라우터)이 응답하지 않음 = 파드가 멈췄거나 네트워크 정책이 막음
+        - alert: LLMScrapeTargetDown
+          expr: up{namespace="serving"} == 0
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.pod }} /metrics 수집 실패 2분 (job {{ $labels.job }})"
+            description: "파드 상태와 NetworkPolicy(monitoring → serving 허용) 확인"
+
+    - name: llm-cost-alerts
+      rules:
+        # GPU 노드 비용이 나가는데 30분 동안 생성 토큰 0 = 돈만 쓰는 중 (E16 유휴 비용)
+        - alert: LLMGPUIdle
+          expr: |
+            llm:model_hourly_cost_usd > 0
+            unless on (model) (llm:model_generation_tokens:rate5m > 0)
+          for: 30m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model }} GPU가 30분 동안 요청 없이 시간당 ${{ $value | printf \"%.3f\" }} 사용 중"
+            description: "실험이 끝났으면 kubectl scale deploy/<모델> -n serving --replicas=0 (노드는 Karpenter가 2분 뒤 정리)"
+            runbook: "docs/runbook.md#llmgpuidle"
+        # 예산 보호: 할당량 8 vCPU 안에서 정상 최대는 g5 2대 + 고정 약 $2.4/h
+        - alert: LLMClusterCostHigh
+          expr: llm:cluster_hourly_cost_usd > 2.5
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "클러스터 시간당 비용 ${{ $value | printf \"%.2f\" }} > $2.5 (15분 지속)"
+            description: "kubectl get nodeclaims로 예상 밖 노드 확인"
+        # 가격표에 없는 인스턴스 종류가 뜨면 비용 계산에서 빠짐 → 가격표 갱신 필요
+        - alert: LLMNodePriceUnknown
+          expr: |
+            count by (node, label_node_kubernetes_io_instance_type) (kube_node_labels)
+            unless on (node) llm:node_hourly_cost_usd
+          for: 10m
+          labels: { severity: info }
+          annotations:
+            summary: "{{ $labels.node }} ({{ $labels.label_node_kubernetes_io_instance_type }}) 가격 미등록 → cost-rules.yaml 가격표에 추가"

@@ -50,6 +50,14 @@ helm upgrade --install dcgm gpu-helm-charts/dcgm-exporter --version 4.10.0 \
   --namespace monitoring -f k8s/monitoring/dcgm-values.yaml
 kubectl apply -f k8s/monitoring/vllm-podmonitor.yaml
 
+# 알림·비용: 기록 규칙(가격표 × 노드 → 시간당 비용)과 알림 규칙, 비용 대시보드
+#   대응 절차는 docs/runbook.md, 알림 수신자는 아직 없음(Alertmanager UI에서만 확인)
+kubectl apply -f k8s/monitoring/rules/
+python k8s/monitoring/dashboards/make_cost_dashboard.py   # 패널을 고쳤을 때만
+kubectl apply -f k8s/monitoring/dashboards/cost-dashboard.yaml
+# 알림 목록: http://localhost:9093
+kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-alertmanager 9093:9093
+
 # Grafana 접속 (외부 공개 없음): http://localhost:3000, 사용자 admin
 kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 # 비밀번호는 Secret에만 있음. 화면에 찍지 말고 클립보드로 (PowerShell):

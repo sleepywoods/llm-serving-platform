@@ -1,0 +1,65 @@
+# 런북 (runbook): 알림별 대응 절차
+
+알림 규칙: `k8s/monitoring/rules/alert-rules.yaml`, 대시보드: Grafana "vLLM serving (7-4)", "LLM serving cost (7-4)".
+각 항목은 **의미 → 먼저 볼 것 → 흔한 원인 → 조치** 순서. 실제로 겪은 사례는 항목 끝에 기록해 나간다 (E15).
+
+공통 준비
+```bash
+kubectl -n monitoring port-forward svc/kps-grafana 3000:80            # Grafana
+kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-alertmanager 9093:9093   # 알림 목록
+kubectl get pods -n serving -o wide; kubectl get nodeclaims
+```
+
+## LLMTTFTSLOBreach
+- 의미: 한 모델의 TTFT p95가 500 ms를 5분 넘게 초과. 사용자가 첫 글자를 늦게 봄
+- 먼저 볼 것: vLLM 대시보드 "요청 수: 처리 중 / 대기", 파드·노드 수
+- 흔한 원인
+  1. 부하 > 용량: running이 max-num-seqs(sft30m 64)에 붙고 waiting > 0 → KEDA가 확장 중인지 확인
+  2. 확장 중 콜드 스타트: 새 파드 Ready까지 약 6분(E9). 그동안 위반은 예상된 동작
+  3. 긴 입력(prefill): 7-3 길이 시나리오처럼 입력이 길면 g5는 N=8에서도 TTFT 초과
+- 조치: 확장이 막혔으면 아래 LLMQueueNotDraining. 반복되면 KEDA 기준값을 낮추거나 최소 대수(minReplicaCount) 상향(E9 트레이드오프)
+
+## LLMTPOTSLOBreach
+- 의미: 토큰 사이 시간 p95 > 50 ms. 글자가 끊겨 나옴
+- 먼저 볼 것: running 수, GPU DRAM 사용률(대역폭 포화), GPU 노드 CPU(sft30m은 API 서버 CPU 병목, 7-2)
+- 조치: 동시 요청 수가 N*를 넘는 구조라면 max-num-seqs를 낮춰 대기열로 돌리고(TTFT로 비용 이동) 확장 기준을 앞당김
+
+## LLMQueueNotDraining
+- 의미: waiting > 0이 10분 지속 = 콜드 스타트(약 6분)로 설명되지 않음 → 확장 실패
+- 먼저 볼 것
+  ```bash
+  kubectl get scaledobject -n serving; kubectl get hpa -n serving        # 원하는 대수, maxReplicaCount 도달 여부
+  kubectl get pods -n serving | grep Pending; kubectl describe pod <pending>
+  kubectl get nodeclaims; kubectl describe nodeclaim <이름>               # InsufficientInstanceCapacity, vCPU 할당량
+  ```
+- 흔한 원인: maxReplicaCount 도달, G&VT vCPU 할당량(8) 초과, AZ 용량 부족(7-2·E9에서 여러 번), NodePool cpu 한도 8
+- 조치: 할당량이면 다른 모델을 줄이거나 증설 요청. 용량 부족이면 인스턴스 종류 후보 추가(g5 ↔ g6)
+
+## LLMRouterHighErrorRate
+- 의미: 라우터 응답 중 5xx > 5% (critical). 사용자가 실패를 받음
+- 먼저 볼 것: `router_rejected_total` reason, `router_upstream_errors_total`
+  - 503 no_backend → 모델 0대 (아래 LLMModelNoBackend)
+  - 502 → vLLM 연결 실패: 파드 재시작·OOM·노드 삭제(Spot 회수, E10·E11) 확인 `kubectl get events -n serving`
+- 조치: 파드 문제면 로그(`kubectl logs -n serving <pod> --previous`), 노드 문제면 nodeclaim 이벤트
+
+## LLMModelNoBackend
+- 의미: 0대로 줄인 모델에 요청이 와서 503으로 거절 중
+- 원인: KEDA는 0대에서 지표(vLLM /metrics)가 없어 스스로 깨우지 못함(E9 기록), HPA도 0대 대상은 무시
+- 조치: `kubectl scale deploy/<모델> -n serving --replicas=1` → 약 6분 뒤 Ready. 반복되면 minReplicaCount 1 또는 라우터 요청 수 기반 깨우기(라우터 지표로 KEDA 트리거) 검토 = E16 "0대 축소 비용 vs 첫 요청 지연"
+- 사례: 2026-12-14 알림 검증 때 sft30m 0대에 1 req/s → 발화 확인 (docs/experiments/7-4/alerts-cost.md)
+
+## LLMScrapeTargetDown
+- 의미: serving의 /metrics 수집 실패 2분. KEDA도 같은 지표를 쓰므로 확장이 멈출 수 있음
+- 먼저 볼 것: 파드 상태, NetworkPolicy(monitoring → serving 허용 규칙). 정책 위반은 오류가 아니라 시간 초과로 보임(보안 1차)
+
+## LLMGPUIdle
+- 의미: GPU 노드 비용이 나가는데 30분 동안 생성 토큰 0
+- 조치: 실험이 끝났으면 `kubectl scale deploy/<모델> -n serving --replicas=0` (KEDA paused-replicas 주석도 확인). 노드는 Karpenter가 2분 뒤 삭제
+
+## LLMClusterCostHigh
+- 의미: 시간당 비용 > $2.5가 15분 (할당량 8 vCPU 안 정상 최대 약 $2.4)
+- 조치: `kubectl get nodeclaims -o wide`로 예상 밖 노드 확인, 남은 Job·디버그 파드 확인
+
+## LLMNodePriceUnknown
+- 의미: 가격표에 없는 인스턴스 종류의 노드 → 비용 계산에서 빠짐
+- 조치: Price List API로 가격 확인 후 `cost-rules.yaml`의 `llm:instance_price_usd_per_hour`에 추가

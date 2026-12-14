@@ -1,0 +1,80 @@
+# 비용 기록 규칙 (recording rules)
+#
+# 왜: Prometheus에는 "돈" 지표가 없음. 대신 "지금 어떤 인스턴스가 몇 대 떠 있는가"(kube-state-metrics)는 있음
+#     → 인스턴스 종류별 시간당 가격표를 지표로 만들어 곱하면 "지금 시간당 얼마를 쓰고 있는가"가 됨
+# 기록 규칙: 무거운 식을 30초마다 미리 계산해 새 지표 이름으로 저장 → 대시보드·알림이 같은 값을 재사용
+#
+# 가격: us-east-1 온디맨드 Linux, AWS Price List API로 확인 (2026-12-14)
+#   g4dn.xlarge 0.526 / g5.xlarge 1.006 / g6.xlarge 0.8048 / g6e.xlarge 1.861 / m7i-flex.large 0.09576
+#   고정: EKS 컨트롤 플레인 0.10 + NAT 0.045 + ALB 0.0225 = 0.1675 (데이터 처리 GB·LCU 요금은 제외)
+# 한계(기록할 것):
+#   - Spot 노드도 온디맨드 가격으로 계산됨 → E10(Spot) 때 capacity_type별 할인 반영 필요
+#   - EBS 루트 볼륨·스냅샷·S3·ECR·NAT 데이터 요금 제외 → 실제 청구액보다 약간 낮음 (Cost Explorer와 대조)
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: llm-cost
+  namespace: monitoring
+spec:
+  groups:
+    - name: llm-cost
+      interval: 30s
+      rules:
+        # 1) 가격표: instance_type 라벨 하나를 가진 상수 지표
+        - record: llm:instance_price_usd_per_hour
+          expr: |
+            label_replace(vector(0.526),   "instance_type", "g4dn.xlarge",    "", "")
+            or label_replace(vector(1.006),   "instance_type", "g5.xlarge",      "", "")
+            or label_replace(vector(0.8048),  "instance_type", "g6.xlarge",      "", "")
+            or label_replace(vector(1.861),   "instance_type", "g6e.xlarge",     "", "")
+            or label_replace(vector(0.09576), "instance_type", "m7i-flex.large", "", "")
+        - record: llm:fixed_hourly_cost_usd
+          expr: vector(0.1675)
+
+        # 2) 노드별 시간당 비용 = 노드(라벨) × 가격표 (instance_type으로 짝짓기)
+        #    가격표에 없는 종류의 노드는 결과에서 빠짐 → 아래 LLMNodePriceUnknown 알림으로 감지
+        - record: llm:node_hourly_cost_usd
+          expr: |
+            max by (node, instance_type, nodepool) (
+              label_replace(
+                label_replace(kube_node_labels, "instance_type", "$1", "label_node_kubernetes_io_instance_type", "(.+)"),
+                "nodepool", "$1", "label_karpenter_sh_nodepool", "(.*)")
+            )
+            * on (instance_type) group_left () llm:instance_price_usd_per_hour
+
+        # 3) 클러스터 전체 시간당 비용
+        - record: llm:cluster_hourly_cost_usd
+          expr: sum(llm:node_hourly_cost_usd) + llm:fixed_hourly_cost_usd
+
+        # 4) 모델별 비용: GPU를 요청한 파드가 올라간 노드의 가격을 그 파드(모델)에 배분
+        #    (GPU 1개 = 모델 1개 = 노드 1대라 노드 가격 전체가 그 모델 몫)
+        - record: llm:pod_gpu_hourly_cost_usd
+          expr: |
+            max by (namespace, pod, node) (kube_pod_container_resource_requests{resource="nvidia_com_gpu"} > 0) * 0
+            + on (node) group_left () llm:node_hourly_cost_usd
+        - record: llm:model_hourly_cost_usd
+          expr: |
+            sum by (model) (
+              label_replace(
+                llm:pod_gpu_hourly_cost_usd * on (namespace, pod) group_left (label_app) kube_pod_labels,
+                "model", "$1", "label_app", "(.+)")
+            )
+        # 어느 파드에도 배분되지 않은 GPU 노드 비용 = 빈 노드(삭제 대기 2분, 파드 시작 전 부팅 중)
+        - record: llm:gpu_unallocated_hourly_cost_usd
+          expr: |
+            sum(llm:node_hourly_cost_usd{nodepool="gpu"} unless on (node) llm:pod_gpu_hourly_cost_usd)
+            or vector(0)
+
+        # 5) 모델별 생성 토큰 속도와 100만 토큰당 비용
+        - record: llm:model_generation_tokens:rate5m
+          expr: |
+            sum by (model) (
+              label_replace(
+                rate(vllm:generation_tokens_total[5m]) * on (namespace, pod) group_left (label_app) kube_pod_labels,
+                "model", "$1", "label_app", "(.+)")
+            )
+        # 토큰이 0이면 나누지 않음(무한대 대신 값 없음). 7-2 표의 "사용률 100% 극한" 값과 달리 실제 사용률이 반영됨
+        - record: llm:model_cost_per_1m_tokens_usd
+          expr: |
+            llm:model_hourly_cost_usd
+            / on (model) (llm:model_generation_tokens:rate5m * 3600 > 0) * 1e6
