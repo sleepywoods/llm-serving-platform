@@ -49,6 +49,37 @@ def serve(app, port):
     raise RuntimeError("server did not start")
 
 
+def serve_bad() -> int:
+    """고장 난 백엔드(E11 재현). 요청의 prompt에 따라: drop=응답 전에 끊음, cut=일부만 보내고 끊음, hang=일부만 보내고 조용해짐,
+    slow=2초 뒤 정상 응답(비스트리밍처럼 조용하다가 끝나는 경우)"""
+    srv = socket.create_server(("127.0.0.1", 0))
+    part = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n5\r\ndata:\r\n"
+
+    def handle(c: socket.socket):
+        with c:
+            data = b""
+            while b'"prompt"' not in data or not data.rstrip().endswith(b"}"):
+                got = c.recv(65536)
+                if not got:
+                    return
+                data += got
+            if b"cut" in data:
+                c.sendall(part)
+            elif b"hang" in data:
+                c.sendall(part)
+                time.sleep(8)
+            elif b"slow" in data:
+                time.sleep(2)
+                c.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+
+    def loop():
+        while True:
+            threading.Thread(target=handle, args=(srv.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=loop, daemon=True).start()
+    return srv.getsockname()[1]
+
+
 @pytest.fixture(scope="module")
 def router_url(tmp_path_factory):
     up = free_port()
@@ -57,7 +88,9 @@ def router_url(tmp_path_factory):
     keys.write_text("# comment\ntest-key-1\n", encoding="utf-8")
     os.environ.update({
         # m0: 해석되지 않는 주소 = 0대로 줄인 모델(헤드리스 Service DNS가 NXDOMAIN)
-        "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}", "m0": "scaled-to-zero.invalid:8000"}),
+        "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}", "m0": "scaled-to-zero.invalid:8000",
+                                     "bad": f"127.0.0.1:{serve_bad()}"}),
+        "ROUTER_STREAM_READ_TIMEOUT_S": "1",
         "ROUTER_API_KEYS_FILE": str(keys),
         "ROUTER_RESOLVE_INTERVAL_S": "0.2",
         "ROUTER_RATE_PER_KEY": "1", "ROUTER_BURST_PER_KEY": "5",
@@ -112,11 +145,77 @@ def test_least_outstanding_pick(router_url):
     assert p.pick() == "c"
 
 
+def test_round_robin_pick(router_url, monkeypatch):
+    """차례대로: 진행 중 요청 수와 무관하게 고르게 돌아감 (E12 비교용)"""
+    _, mod = router_url
+    monkeypatch.setattr(mod, "LB_POLICY", "round_robin")
+    p = mod.Pool("x", 1, backends=["a", "b", "c"], inflight={"a": 9})
+    assert sorted(p.pick() for _ in range(6)) == ["a", "a", "b", "b", "c", "c"]
+
+
 def test_health_per_model(router_url):
     """0대 모델(m0)이 있어도 다른 모델과 라우터 전체는 healthy. 0대 모델만 503."""
     url, _ = router_url
     r = httpx.get(f"{url}/health")
-    assert r.status_code == 200 and r.json()["models"] == {"m1": True, "m0": False}
+    assert r.status_code == 200 and r.json()["models"] == {"m1": True, "m0": False, "bad": True}
     assert httpx.get(f"{url}/health", params={"model": "m1"}).status_code == 200
     assert httpx.get(f"{url}/health", params={"model": "m0"}).status_code == 503
     assert httpx.get(f"{url}/health", params={"model": "nope"}).status_code == 404
+
+
+def _call(url, mod, prompt, stream=True):
+    mod.BUCKETS.clear()
+    t = time.time()
+    try:
+        r = httpx.post(f"{url}/v1/completions", headers=H, timeout=10,
+                       json={"model": "bad", "prompt": prompt, "stream": stream})
+        return r.status_code, time.time() - t
+    except httpx.TransportError as e:
+        return type(e).__name__, time.time() - t
+
+
+def _leaked(mod) -> int:
+    time.sleep(0.3)
+    return sum(mod.POOLS["bad"].inflight.values())
+
+
+def test_backend_drops_before_response(router_url):
+    """연결 후 응답 전에 끊김 → 500이 아니라 502, 자리 누수 없음 (E11 crash)"""
+    url, mod = router_url
+    assert _call(url, mod, "drop")[0] == 502
+    assert _leaked(mod) == 0
+
+
+def test_backend_dies_mid_stream(router_url):
+    """일부를 보낸 뒤 끊김 → 정상 완료처럼 보이면 안 되고, 지표에 남아야 함"""
+    url, mod = router_url
+    assert _call(url, mod, "cut")[0] == "RemoteProtocolError"
+    assert _leaked(mod) == 0
+    m = httpx.get(f"{url}/metrics").text
+    assert 'router_stream_aborted_total{model="bad"} 1.0' in m
+
+
+def test_backend_hangs_mid_stream(router_url):
+    """조용해진 스트림 → 300초가 아니라 조각 사이 제한(테스트 1초)에서 끊음 (E11 nodehard)"""
+    url, mod = router_url
+    code, dt = _call(url, mod, "hang")
+    assert code == "RemoteProtocolError" and dt < 4
+    assert _leaked(mod) == 0
+
+
+def test_silent_non_stream_is_not_cut(router_url):
+    """비스트리밍은 다 만들 때까지 조용한 것이 정상 → 조각 사이 제한을 적용하지 않음"""
+    url, mod = router_url
+    assert _call(url, mod, "slow", stream=False)[0] == 200
+    assert _leaked(mod) == 0
+
+
+def test_client_leaves_early(router_url):
+    """사용자가 중간에 나가도 자리를 돌려줌"""
+    url, mod = router_url
+    mod.BUCKETS.clear()
+    with httpx.stream("POST", f"{url}/v1/completions", headers=H,
+                      json={"model": "m1", "max_tokens": 300, "stream": True}) as r:
+        next(r.iter_bytes())
+    time.sleep(1)
+    assert sum(mod.POOLS["m1"].inflight.values()) == 0

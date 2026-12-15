@@ -42,6 +42,12 @@ RATE_PER_KEY = float(os.environ.get("ROUTER_RATE_PER_KEY", "1000"))
 BURST_PER_KEY = float(os.environ.get("ROUTER_BURST_PER_KEY", "2000"))
 # 과부하 보호: 백엔드 파드 1개당 라우터가 동시에 보낼 최대 요청 수. 0 = 끔 (E13에서 켜고 비교)
 MAX_INFLIGHT_PER_BACKEND = int(os.environ.get("ROUTER_MAX_INFLIGHT_PER_BACKEND", "0"))
+# 스트리밍 응답에서 다음 조각을 기다리는 최대 시간(초). 첫 토큰 대기(대기열 포함)보다 충분히 길어야 함: E13 과부하 때 첫 토큰 최대 약 1.3 s
+STREAM_READ_TIMEOUT_S = float(os.environ.get("ROUTER_STREAM_READ_TIMEOUT_S", "30"))
+TOTAL_TIMEOUT_S = 300
+
+# 분배 방식: least(최소 미처리 요청, 기본) | round_robin(차례대로). round_robin은 E12 비교용
+LB_POLICY = os.environ.get("ROUTER_LB_POLICY", "least")
 
 # ---- 지표 ----
 REQS = Counter("router_requests_total", "요청 수", ["model", "code"])
@@ -52,7 +58,9 @@ TTFB = Histogram("router_time_to_first_byte_seconds", "첫 바이트까지(≈ T
 INFLIGHT = Gauge("router_inflight_requests", "백엔드별 진행 중 요청", ["model", "backend"])
 BACKENDS = Gauge("router_backends", "모델별 Ready 백엔드 수", ["model"])
 REJECTED = Counter("router_rejected_total", "거절한 요청", ["model", "reason"])
-UPSTREAM_ERR = Counter("router_upstream_errors_total", "백엔드 연결 실패", ["model"])
+UPSTREAM_ERR = Counter("router_upstream_errors_total", "백엔드 연결 실패·응답 중단", ["model"])
+# 이미 200 헤더를 보낸 뒤 끊긴 응답. 사용자에게는 실패지만 HTTP 코드로는 안 보이므로 따로 셈 (requests_total에는 502로 기록)
+ABORTED = Counter("router_stream_aborted_total", "응답 도중 백엔드가 끊긴 요청", ["model"])
 
 
 @dataclass
@@ -62,12 +70,16 @@ class Pool:
     port: int
     backends: list[str] = field(default_factory=list)
     inflight: dict[str, int] = field(default_factory=dict)
+    rr: int = 0   # round_robin 순번
 
     def pick(self, exclude: set[str] = frozenset()) -> str | None:
         """least outstanding requests: 진행 중 요청이 가장 적은 파드. 같으면 무작위(한쪽 쏠림 방지)."""
         cands = [b for b in self.backends if b not in exclude]
         if not cands:
             return None
+        if LB_POLICY == "round_robin":
+            self.rr += 1
+            return cands[self.rr % len(cands)]
         low = min(self.inflight.get(b, 0) for b in cands)
         return random.choice([b for b in cands if self.inflight.get(b, 0) == low])
 
@@ -125,6 +137,23 @@ def check_key(auth: str | None) -> str | None:
     return None
 
 
+def make_socket(addr_info) -> socket.socket:
+    """백엔드 연결 소켓. 상대 노드가 갑자기 사라진 것을 커널이 알아채게 한다.
+
+    노드가 죽으면 연결 종료(FIN/RST)가 오지 않아, 라우터는 '느린 것'과 '죽은 것'을 구분하지 못하고 계속 기다린다(E11 nodehard).
+    - keepalive: 조용한 연결에 5초 뒤부터 3초마다 확인 패킷, 3번 무응답이면 끊음 → 약 14초 안에 감지
+      살아 있는 커널은 앱이 바빠도 답하므로, 오래 생각하는(대기열이 긴) 정상 서버를 끊지 않음
+    - TCP_USER_TIMEOUT: 보낸 데이터가 15초 동안 확인(ACK)되지 않으면 끊음 (요청을 보내는 순간 노드가 죽은 경우)
+    """
+    family, type_, proto, _, _ = addr_info
+    s = socket.socket(family, type_, proto)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for opt, val in (("TCP_KEEPIDLE", 5), ("TCP_KEEPINTVL", 3), ("TCP_KEEPCNT", 3), ("TCP_USER_TIMEOUT", 15_000)):
+        if hasattr(socket, opt):   # Windows(로컬 테스트)에는 일부가 없음
+            s.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
+    return s
+
+
 async def resolve_loop() -> None:
     """헤드리스 Service DNS를 주기적으로 다시 풀어 Ready 파드 목록을 갱신."""
     loop = asyncio.get_running_loop()
@@ -150,8 +179,8 @@ async def lifespan(_app):
     global CLIENT
     load_keys()
     CLIENT = aiohttp.ClientSession(   # 이벤트 루프 안에서 만들어야 함
-        connector=aiohttp.TCPConnector(limit=1024, limit_per_host=0, keepalive_timeout=30),
-        timeout=aiohttp.ClientTimeout(total=300, sock_connect=3),
+        connector=aiohttp.TCPConnector(limit=1024, limit_per_host=0, keepalive_timeout=30, socket_factory=make_socket),
+        timeout=aiohttp.ClientTimeout(total=TOTAL_TIMEOUT_S, sock_connect=3),
         auto_decompress=False)
     task = asyncio.create_task(resolve_loop())
     yield
@@ -207,6 +236,40 @@ def _reject(model: str, reason: str, code: int, msg: str, headers: dict | None =
     return JSONResponse({"error": msg}, status_code=code, headers=headers)
 
 
+class Lease:
+    """파드 하나에 보낸 요청 1개의 자리. 어떤 경로로 끝나든 정확히 한 번만 돌려준다.
+
+    이전에는 예상한 예외에서만 inflight를 줄여, 그 밖의 예외가 나면 영원히 남았음(E11 crash: 6개 누수)
+    → least outstanding 분배와 과부하 상한이 틀어짐."""
+
+    def __init__(self, pool: Pool, model: str, backend: str):
+        self.pool, self.backend = pool, backend
+        self.gauge, self.open = INFLIGHT.labels(model, backend), True
+        pool.inflight[backend] = pool.inflight.get(backend, 0) + 1
+        self.gauge.inc()
+
+    def release(self) -> None:
+        if self.open:
+            self.open = False
+            self.pool.inflight[self.backend] -= 1
+            self.gauge.dec()
+
+
+class ProxyResponse(StreamingResponse):
+    """전송이 끝나면(정상·오류·사용자 이탈 모두) on_close를 부른다.
+    제너레이터의 finally만으로는 부족: 첫 조각 전에 사용자가 나가면 제너레이터가 시작되지 않아 finally도 실행되지 않음."""
+
+    def __init__(self, *args, on_close, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.on_close = on_close
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.on_close()
+
+
 @app.post("/v1/completions")
 @app.post("/v1/chat/completions")
 async def proxy(request: Request):
@@ -237,28 +300,40 @@ async def proxy(request: Request):
     t0 = time.perf_counter()
     tried: set[str] = set()
     path = request.url.path
+    # 조각 사이 제한은 스트리밍에만: 비스트리밍은 생성이 다 끝날 때까지 조용한 것이 정상 (죽은 노드는 keepalive가 잡음)
+    timeout = aiohttp.ClientTimeout(total=TOTAL_TIMEOUT_S, sock_connect=3,
+                                    sock_read=STREAM_READ_TIMEOUT_S if body.get("stream") else None)
+
+    def fail(code: int, msg: str) -> JSONResponse:
+        REQS.labels(model, str(code)).inc()
+        return JSONResponse({"error": msg}, status_code=code)
+
     while True:
         backend = pool.pick(tried)
         if backend is None:
-            UPSTREAM_ERR.labels(model).inc()
-            REQS.labels(model, "502").inc()
-            return JSONResponse({"error": "all backends failed"}, status_code=502)
+            return fail(502, "all backends failed")
         tried.add(backend)
-        pool.inflight[backend] = pool.inflight.get(backend, 0) + 1
-        INFLIGHT.labels(model, backend).inc()
+        lease = Lease(pool, model, backend)
         try:
-            upstream = await CLIENT.post(f"http://{backend}{path}", json=body)
+            upstream = await CLIENT.post(f"http://{backend}{path}", json=body, timeout=timeout)
             break
-        except aiohttp.ClientConnectorError:
-            # 연결 단계 실패(파드가 막 종료됨 등)는 아직 아무것도 보내지 않았으므로 다른 파드로 한 번 더
-            pool.inflight[backend] -= 1
-            INFLIGHT.labels(model, backend).dec()
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            lease.release()
             UPSTREAM_ERR.labels(model).inc()
+            # 연결은 됐는데 답이 없는 시간 초과는 재시도하지 않음: 이미 오래 기다렸고, 느린 서버에 일을 두 배로 주게 됨
+            if isinstance(e, asyncio.TimeoutError) and not isinstance(e, aiohttp.ConnectionTimeoutError):
+                return fail(504, "upstream timeout")
+            # 연결 실패·응답 시작 전 끊김: 사용자에게 아직 아무것도 안 보냈고 생성 요청은 다시 해도 부작용이 없음 → 다른 파드로 한 번 더
             if len(tried) >= 2:
-                REQS.labels(model, "502").inc()
-                return JSONResponse({"error": "upstream connect failed"}, status_code=502)
+                return fail(502, "upstream connection failed")
+        except BaseException:   # 취소 등: 자리만 돌려주고 그대로 올림
+            lease.release()
+            raise
+
+    outcome = "499"   # 끝까지 못 가고 오류도 아니면 = 사용자가 먼저 끊음
 
     async def relay():
+        nonlocal outcome
         first = True
         try:
             async for chunk in upstream.content.iter_any():   # 도착한 만큼 바로 (토큰 지연을 늘리지 않음)
@@ -266,12 +341,23 @@ async def proxy(request: Request):
                     TTFB.labels(model).observe(time.perf_counter() - t0)
                     first = False
                 yield chunk
-        finally:
-            upstream.release()
-            pool.inflight[backend] -= 1
-            INFLIGHT.labels(model, backend).dec()
-            DUR.labels(model).observe(time.perf_counter() - t0)
-            REQS.labels(model, str(upstream.status)).inc()
+            outcome = str(upstream.status)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+            # 이미 일부를 보냈으므로 재시도 불가(토큰이 중복됨). 예외를 그대로 올려 연결을 비정상 종료시킴
+            # → 사용자가 잘린 응답을 정상 완료로 착각하지 않음
+            outcome = "502"
+            UPSTREAM_ERR.labels(model).inc()
+            ABORTED.labels(model).inc()
+            raise
 
-    return StreamingResponse(relay(), status_code=upstream.status,
-                             media_type=upstream.headers.get("content-type", "application/json"))
+    def on_close() -> None:
+        if outcome in ("499", "502"):
+            upstream.close()     # 덜 읽은 연결은 재사용하지 않음
+        else:
+            upstream.release()
+        lease.release()
+        DUR.labels(model).observe(time.perf_counter() - t0)
+        REQS.labels(model, outcome).inc()
+
+    return ProxyResponse(relay(), status_code=upstream.status, on_close=on_close,
+                         media_type=upstream.headers.get("content-type", "application/json"))
