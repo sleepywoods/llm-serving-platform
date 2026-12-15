@@ -200,5 +200,6 @@ E16: 0대 → 첫 응답 295/231 s. 깨울 때마다 약 $0.24 → 공백이 약
 배운 점: 실패 0이라는 결과는 장애가 의도대로 들어갔는지부터 의심(강제 삭제는 크래시가 아니었음). 측정 도중 조건이 바뀔 수 있음(할당량 증가가 해석을 흐림 → 재측정). 부하 발생기 CPU 100%인 결과는 좋아 보여도 버림(E12 첫 시도)
 막혔던 점: Git Bash의 grep -P는 로캘 문제로 실패 → 대기 루프가 조건을 못 봄. GPU 공유 파드 2개를 동시에 띄우면 Karpenter는 새 노드의 GPU를 1개로 봄 → 차례로 띄움
 남은 7-4: Helm 전환 → GitHub Actions+OIDC → 보안 잔여(vLLM egress, 키 해시, 키별 상한) → E20(Push → Argo CD) → E15 장애 훈련, E10은 Spot 할당량 승인 뒤
-7-4 Helm 전환 + 보안 2차 + CI 코드 (2026-12-15): charts/{model,router} + deploy/*.yaml, 이전 YAML과 값 단위 비교로 의도한 차이만 확인 후 삭제. API 키 해시, 키별 동시 요청 상한, vLLM 나가는 트래픽 제한, 부하 테스트 키 분리. GitHub Actions + OIDC 작성(IAM 생성 전). 상세: docs/experiments/7-4/{helm-charts,security,ci}.md
+7-4 Helm 전환 + 보안 2차 + CI 코드 (2026-12-15): charts/{model,router} + deploy/*.yaml, 이전 YAML과 값 단위 비교로 의도한 차이만 확인 후 삭제. API 키 해시, 키별 동시 요청 상한, vLLM 나가는 트래픽 제한, 부하 테스트 키 분리. GitHub Actions + OIDC는 네 번째 실행에서 통과, 이미지 router:d6f597927f61·loadtest-client:4069851c7892 push. 상세: docs/experiments/7-4/{helm-charts,security,ci}.md
 발견: ECR 스캔 결과는 buildx가 만든 목록(index)의 안쪽 이미지에만 붙어 태그로는 조회되지 않았음(처음엔 "스캔 안 됨"으로 잘못 해석). PDB가 실험 스크립트에만 있고 운영 YAML에는 없었음. 새 GitHub 저장소는 OIDC sub에 숫자 ID가 붙음
+다음: C 단계(클러스터 재생성 → 차트·네트워크 정책 확인 → E20 → E15)
