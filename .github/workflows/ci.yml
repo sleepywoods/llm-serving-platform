@@ -123,15 +123,24 @@ jobs:
             echo "$IMAGE:$TAG 이미 있음 → 빌드 생략"; exit 0
           fi
           aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
-          # --provenance=false: 켜 두면 여러 매니페스트를 묶은 목록(index)이 되어 ECR 기본 스캔 결과가 붙지 않음
+          # --provenance=false: 켜 두면 여러 매니페스트를 묶은 목록(index)이 되고, 스캔 결과가 안쪽 이미지에만 붙어 태그로 조회되지 않음
           docker buildx build --provenance=false --platform linux/amd64 --build-arg ROUTER_VERSION="$TAG" \
             -f "$DOCKERFILE" -t "$REGISTRY/$IMAGE:$TAG" --push "$CONTEXT"
       - name: 취약점 스캔 결과 (CRITICAL이 있으면 실패)
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          # 스캔이 끝나지 않거나 지원되지 않는 이미지면 여기서 실패 (확인하지 못한 것을 통과로 치지 않음)
-          aws ecr wait image-scan-complete --repository-name "$IMAGE" --image-id imageTag="$TAG"
+          # push 직후 몇 초는 스캔 기록 자체가 없어 조회가 오류(ScanNotFound) → aws ecr wait는 그때 바로 실패하므로 직접 반복
+          # 5분 안에 COMPLETE가 아니면 실패 (확인하지 못한 것을 통과로 치지 않음)
+          status=NONE
+          for _ in $(seq 1 60); do
+            status=$(aws ecr describe-image-scan-findings --repository-name "$IMAGE" --image-id imageTag="$TAG" \
+              --query imageScanStatus.status --output text 2>/dev/null || echo NONE)
+            case "$status" in COMPLETE|FAILED|UNSUPPORTED_IMAGE) break ;; esac
+            sleep 5
+          done
+          echo "scan: $status"
+          test "$status" = COMPLETE
           counts=$(aws ecr describe-image-scan-findings --repository-name "$IMAGE" --image-id imageTag="$TAG" \
             --query 'imageScanFindings.findingSeverityCounts' --output json)
           echo "\`$IMAGE:$TAG\` $(echo "$counts" | jq -c .)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -73,6 +73,8 @@
 - 허용: DNS, 인터넷 443, Pod Identity 에이전트(169.254.170.23:80). 사설 대역·인스턴스 메타데이터 차단. vLLM 사용 통계 전송도 끔(`VLLM_NO_USAGE_STATS`)
 - 효과: 뚫려도 클러스터 안 다른 서비스로 옮겨 가지 못함. 한계: 443으로 바깥에 보내는 것은 못 막음 → 모든 모델을 S3로 옮긴 뒤 S3 IP 대역으로 좁히기
 
-## 4. 발견: ECR 이미지 스캔이 동작한 적 없음
-- `scan_on_push = true`인데 라우터·부하 발생기의 최근 태그에 스캔 결과가 없음. 태그가 가리키는 것이 이미지가 아니라 **목록(OCI index)**: `docker buildx`가 출처 정보(provenance)를 함께 넣으면서 생김
-- CI에서 `--provenance=false`로 단일 이미지를 올리고, 스캔이 끝나지 않으면 실패로 처리. 설정을 켠 것과 동작하는 것은 다름
+## 4. ECR 스캔 결과가 태그로 조회되지 않던 문제
+- 증상: `scan_on_push = true`인데 기존 이미지 태그를 조회하면 `ScanNotFoundException`
+- 처음 해석("스캔된 적이 없음")은 **틀림**. `docker buildx`가 출처 정보(provenance)를 함께 넣으면 태그가 이미지가 아니라 목록(OCI index)을 가리키고, 스캔은 안쪽의 실제 이미지에만 실행됨 → 안쪽 digest로 조회하면 COMPLETE
+- 변경: CI에서 `--provenance=false`로 단일 이미지를 올려 태그로 바로 조회되게 함
+- 현재 결과: 두 이미지 모두 CRITICAL 0, **HIGH 16** (모두 베이스 이미지 Debian 패키지: openssl, glibc, util-linux, perl). 기준은 CRITICAL만 실패 → HIGH는 남은 과제
