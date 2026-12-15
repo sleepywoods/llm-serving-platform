@@ -64,9 +64,10 @@ spec:
           value: "true"
           effect: NoSchedule
       expireAfter: 720h
-  # 할당량 보호: G and VT 온디맨드 8 vCPU = xlarge(4 vCPU) 2대. 16 승인되면 cpu: "16"
+  # 할당량 보호: G and VT 온디맨드 16 vCPU(2026-12-15 확인) = xlarge(4 vCPU) 4대
+  # 서빙은 합계 3대까지만 쓰고 1대분은 노드 교체용으로 비워 둔다 (E11: 할당량을 다 쓰면 교체 노드가 9분 넘게 거절됨)
   limits:
-    cpu: "8"
+    cpu: "16"
   disruption:
     consolidationPolicy: WhenEmpty   # 빈 노드만 정리 (사용 중인 GPU 파드를 옮기지 않음: vLLM 재시작은 1분 이상)
     consolidateAfter: 2m

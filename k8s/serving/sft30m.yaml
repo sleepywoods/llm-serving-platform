@@ -20,7 +20,7 @@ spec:
   selector:
     matchLabels: { app: sft30m }
   strategy:
-    # GPU 1개 = 파드 1개. maxSurge 1이면 업데이트 때 새 파드용 GPU 노드가 하나 더 생김 (할당량 8 vCPU = 2대 안)
+    # GPU 1개 = 파드 1개. maxSurge 1이면 업데이트 때 새 파드용 GPU 노드가 하나 더 생김 (할당량 16 vCPU = 4대, 교체용 1대 여유 안에서)
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
   template:
     metadata:

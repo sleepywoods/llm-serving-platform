@@ -97,13 +97,13 @@ spec:
             summary: "{{ $labels.model }} GPU가 30분 동안 요청 없이 시간당 ${{ $value | printf \"%.3f\" }} 사용 중"
             description: "실험이 끝났으면 kubectl scale deploy/<모델> -n serving --replicas=0 (노드는 Karpenter가 2분 뒤 정리)"
             runbook: "docs/runbook.md#llmgpuidle"
-        # 예산 보호: 할당량 8 vCPU 안에서 정상 최대는 g5 2대 + 고정 약 $2.4/h
+        # 예산 보호: 정상 최대는 g4dn 2대 + g5 1대 + 교체용 g4dn 1대 + 고정 $0.36 = 약 $2.95/h
         - alert: LLMClusterCostHigh
-          expr: llm:cluster_hourly_cost_usd > 2.5
+          expr: llm:cluster_hourly_cost_usd > 3
           for: 15m
           labels: { severity: warning }
           annotations:
-            summary: "클러스터 시간당 비용 ${{ $value | printf \"%.2f\" }} > $2.5 (15분 지속)"
+            summary: "클러스터 시간당 비용 ${{ $value | printf \"%.2f\" }} > $3 (15분 지속)"
             description: "kubectl get nodeclaims로 예상 밖 노드 확인"
         # 가격표에 없는 인스턴스 종류가 뜨면 비용 계산에서 빠짐 → 가격표 갱신 필요
         - alert: LLMNodePriceUnknown

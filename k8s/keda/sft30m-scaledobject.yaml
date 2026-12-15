@@ -16,7 +16,7 @@ spec:
   scaleTargetRef:
     name: sft30m
   minReplicaCount: 1        # 0으로 줄이기(scale to zero)는 E16에서: 첫 요청이 8분 기다림
-  maxReplicaCount: 2        # G and VT 온디맨드 8 vCPU = g4dn.xlarge 2대
+  maxReplicaCount: 3        # 할당량 16 vCPU = 4대 중 1대는 교체용 여유 (gpt2-xl을 함께 띄우면 sft30m은 2대까지가 안전)
   pollingInterval: 15       # KEDA가 Prometheus에 묻는 주기 (Prometheus 수집 주기와 같게)
   advanced:
     horizontalPodAutoscalerConfig:
