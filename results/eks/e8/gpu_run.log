@@ -1,0 +1,11 @@
+Warning: PollingInterval is configured but is not relevant for scaling. It only affects scaling when minReplicaCount = 0, idleReplicaCount is set, or useCachedMetrics is enabled, but it still controls how often KEDA refreshes the ScaledObject status conditions and events
+[02:53:59] ScaledObject gpu (threshold 0.55)
+[02:54:05] 시작 조건 OK
+[02:54:12] 단계 1: N=32 180s 시작
+[02:57:41] 단계 1 끝 (status=1)
+[02:57:48] 단계 2: N=112 720s 시작
+[03:10:26] 단계 2 끝 (status=1)
+[03:10:33] 단계 3: N=32 480s 시작
+[03:19:01] 단계 3 끝 (status=1)
+[03:19:01] 부하 끝, 축소 관찰 420 s
+[03:26:01] 완료: results/eks/e8/gpu_timeline.tsv

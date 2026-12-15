@@ -1,0 +1,15 @@
+# E14용 device plugin 설정 (평소 값 k8s/nvidia/values.yaml에 덧붙임)
+#   default: 평소와 같음 (GPU 1장 = 1개)
+#   shared : 시분할로 GPU 1장을 2개로 알림. 노드 라벨 nvidia.com/device-plugin.config=shared인 노드에만 적용
+config:
+  default: default
+  map:
+    default: |-
+      version: v1
+    shared: |-
+      version: v1
+      sharing:
+        timeSlicing:
+          resources:
+            - name: nvidia.com/gpu
+              replicas: 2

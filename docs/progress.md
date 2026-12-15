@@ -188,3 +188,15 @@ E9 2단계 + 라우터 모델별 헬스 (2026-12-14): 라우터 /health?model=X(
 결과: GPU 0대 \$0.359/h(손 계산과 일치). sft30m 0대에 요청 → LLMModelNoBackend 1분, LLMRouterHighErrorRate 5분 만에 firing, Alertmanager 도착 확인(수신자 null = 전달 안 됨)
 배운 점: kube-state-metrics는 노드·파드 라벨을 기본으로 안 내보냄 → 기존 "GPU 노드" 패널이 계속 비어 있었음. 알림 지연 = 수집 15 s + 평가 30 s + rate 창 + for. 기본 알림 KubeCPUOvercommit = 시스템 노드 1대 장애를 못 견딤(E11 대상)
 7-4 Slack 알림 (2026-12-14): 웹훅 URL을 Secrets Manager + Pod Identity + CSI 파일(api_url_file)로 → Git·values·k8s Secret에 없음. critical·warning만 Slack(해소 포함). 0대 모델 시나리오에서 발화 1분/5분, 해소 트래픽 종료 5분 뒤, 전송 6건 실패 0. 남은 것: Watchdog 외부 heartbeat
+7-4 GPU 실험 묶음 (2026-12-15): E8·E9 3단계·E11·E12·E13·E14·E16. G&VT 온디맨드 할당량 8 → 16 vCPU 확인(Spot은 0). 상세: docs/experiments/7-4/{e8-scaling-metric,e9-cold-start,e11-fault-injection,e12-load-balancing,e13-overload,e14-gpu-sharing,e16-scale-to-zero}.md
+E8: running+waiting이 가장 나음(SLO 위반 4.2분 ≈ 콜드 스타트). waiting만 보면 진동(6.8분), GPU 사용률은 0.55면 평소에도 2대·0.75면 12.8분 위반에도 확장 안 함(sft30m은 CPU 병목)
+E9 3단계: 여유 노드로 2번째 파드 Ready 245 → 134 s, 위반 4.2 → 2.8분. 단일 모델이면 같은 비용의 2대 상시가 나음
+E11: PDB 없이 노드 2대 동시 drain하면 12분 45초 중단, 있으면 실패 0. 할당량을 다 쓰면 교체 노드가 9분 넘게 거절됨 → 복구 13분, 16 vCPU 뒤 3분 19초. 서빙은 합계 3대까지, 1대분은 교체용
+라우터 결함 2개 수정(미커밋 이미지 05bf1caf58d2-fix1/-e12): 죽은 노드를 300초 기다림 → TCP keepalive 약 14초 + 스트리밍 조각 사이 30초, inflight 누수 → 어떤 경로로 끝나도 한 번만 반환. 장애 뒤 처리량 62 → 91 req/s
+E12: 길이가 섞이면 최소 미처리가 라운드로빈보다 긴 요청 p95 13.2 vs 17.0 s, 짧은 요청 0.96 vs 1.21 s. 중앙값은 비슷
+E13: 과부하(160 > 64)에서 상한 64로 TTFT p50 1,015 → 116 ms, 처리량 −5%. 기존 사용자도 17.7% 거절됨 → 키별 상한 필요
+E14: g5 1장 공유로 비용 −34%, 둘 다 SLO 안. GPU 병목인 gpt2-xl만 처리량 −25%, 운영 기본은 모델별 GPU
+E16: 0대 → 첫 응답 295/231 s. 깨울 때마다 약 $0.24 → 공백이 약 27분보다 길 때만 이득
+배운 점: 실패 0이라는 결과는 장애가 의도대로 들어갔는지부터 의심(강제 삭제는 크래시가 아니었음). 측정 도중 조건이 바뀔 수 있음(할당량 증가가 해석을 흐림 → 재측정). 부하 발생기 CPU 100%인 결과는 좋아 보여도 버림(E12 첫 시도)
+막혔던 점: Git Bash의 grep -P는 로캘 문제로 실패 → 대기 루프가 조건을 못 봄. GPU 공유 파드 2개를 동시에 띄우면 Karpenter는 새 노드의 GPU를 1개로 봄 → 차례로 띄움
+남은 7-4: Helm 전환 → GitHub Actions+OIDC → 보안 잔여(vLLM egress, 키 해시, 키별 상한) → E20(Push → Argo CD) → E15 장애 훈련, E10은 Spot 할당량 승인 뒤

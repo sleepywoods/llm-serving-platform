@@ -1,0 +1,20 @@
+Warning: PollingInterval is configured but is not relevant for scaling. It only affects scaling when minReplicaCount = 0, idleReplicaCount is set, or useCachedMetrics is enabled, but it still controls how often KEDA refreshes the ScaledObject status conditions and events
+[07:07:38] ScaledObject spare (threshold 48)
+[07:09:04] 대기: ready=2 spec=2 nodeclaims=4
+[07:10:42] 대기: ready=2 spec=2 nodeclaims=4
+[07:12:21] 대기: ready=2 spec=2 nodeclaims=3
+[07:13:56] 대기: ready=1 spec=1 nodeclaims=3
+[07:15:31] 대기: ready=1 spec=1 nodeclaims=3
+[07:17:06] 대기: ready=1 spec=1 nodeclaims=3
+[07:18:41] 대기: ready=1 spec=1 nodeclaims=3
+[07:20:20] 대기: ready=1 spec=1 nodeclaims=3
+[07:22:00] 대기: ready=1 spec=1 nodeclaims=3
+[07:22:17] 시작 조건 OK
+[07:22:24] 단계 1: N=32 180s 시작
+[07:25:57] 단계 1 끝 (status=1)
+[07:26:04] 단계 2: N=112 720s 시작
+[07:38:41] 단계 2 끝 (status=1)
+[07:38:48] 단계 3: N=32 480s 시작
+[07:47:23] 단계 3 끝 (status=1)
+[07:47:23] 부하 끝, 축소 관찰 420 s
+[07:54:23] 완료: results/eks/e8/spare_timeline.tsv

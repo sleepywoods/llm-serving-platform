@@ -1,0 +1,9 @@
+variant	spare
+threshold	48
+load_start	2026-12-15T07:22:17
+load_end	2026-12-15T07:47:23
+end	2026-12-15T07:54:23
+query	sum(vllm:num_requests_running{namespace="serving", model_name="skmbkang/tinystories-gpt2-30m-sft"}) + sum(vllm:num_requests_waiting{namespace="serving", model_name="skmbkang/tinystories-gpt2-30m-sft"})
+phase1_start	2026-12-15T07:22:24
+phase2_start	2026-12-15T07:26:04
+phase3_start	2026-12-15T07:38:48

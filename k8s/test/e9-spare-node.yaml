@@ -1,0 +1,38 @@
+# E9 3단계 여유 노드(warm spare): 우선순위가 낮은 "자리 지킴" 파드가 GPU 노드 1대를 미리 잡아 둔다
+#   급증 → 새 vLLM 파드가 이 파드를 밀어내고(preemption) 이미 떠 있는 노드에 바로 들어감 = 노드 생성 시간을 건너뜀
+#   밀려난 자리 지킴 파드는 Pending → Karpenter가 새 노드를 만들어 여유분을 다시 채움
+#   비용: 쓰지 않는 GPU 1대 상시 ($0.526/h)
+# 켜기: kubectl apply -f 이 파일    끄기: kubectl delete -f 이 파일 (노드는 2분 뒤 Karpenter가 정리)
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: spare-node
+value: -10                  # 기본 0보다 낮음 → 어떤 일반 파드든 밀어낼 수 있음
+preemptionPolicy: Never     # 자기는 아무도 밀어내지 않음
+globalDefault: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-spare
+  namespace: serving
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gpu-spare }
+  template:
+    metadata:
+      labels: { app: gpu-spare }
+    spec:
+      priorityClassName: spare-node
+      terminationGracePeriodSeconds: 0   # 바로 비켜야 하므로
+      automountServiceAccountToken: false
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: hold
+          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/mirror/vllm-openai:v0.35.0   # vLLM과 같은 이미지 = 노드에 미리 받아 두는 효과
+          command: ["sleep", "infinity"]
+          resources:   # sft30m 파드와 같은 크기 → 같은 종류의 노드(g4dn.xlarge)가 준비됨
+            requests: { cpu: "3", memory: 10Gi, nvidia.com/gpu: 1 }
+            limits: { memory: 12Gi, nvidia.com/gpu: 1 }

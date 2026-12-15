@@ -110,6 +110,11 @@ async def one_request(client: httpx.AsyncClient, base: str, model: str,
     }
 
 
+def parse_mix(spec: str | None) -> list[tuple[int, float]] | None:
+    """"16:0.8,120:0.2" → [(16, 0.8), (120, 0.2)] = 출력 16토큰 80%, 120토큰 20%"""
+    return [(int(n), float(w)) for n, w in (p.split(":") for p in spec.split(","))] if spec else None
+
+
 def pct(xs: list[float], q: float) -> float:
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(round(q / 100 * (len(xs) - 1))))]
@@ -186,7 +191,7 @@ def latency_stats(reqs: list[dict]) -> dict:
     itl = [x for r in reqs for x in r["itl_ms"]]
     out = {"n_requests": len(reqs)}
     for name, xs in (("ttft", ttft), ("tpot", tpot), ("itl", itl), ("e2e", e2e)):
-        for q in (50, 90, 99):
+        for q in (50, 90, 95, 99):
             out[f"{name}_p{q}"] = pct(xs, q)
     out["ttft_mean"] = statistics.mean(ttft)
     out["tpot_mean"] = statistics.mean(tpot)
@@ -257,26 +262,40 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
     counted, all_results = [], []
     pending_counted = 0                  # 측정 구간에서 시작했지만 아직 안 끝난 요청 수
     errors = 0
+    rejected = 0                         # 429 (라우터 과부하 보호·요청량 제한): 오류와 따로 셈 (E13)
     marks = {}
 
+    mix = parse_mix(args.output_mix)
+
     async def worker(client):
-        nonlocal pending_counted, errors
+        nonlocal pending_counted, errors, rejected
         while True:
             now = time.perf_counter()
             if now > w1 and pending_counted == 0:
                 return                                   # 측정 구간이 끝났고 꼬리도 다 끝남
             in_window = w0 <= now <= w1
+            out_len = rng.choices([n for n, _ in mix], [w for _, w in mix])[0] if mix else args.output_len
             if in_window:
                 pending_counted += 1
             try:
                 r = await one_request(client, args.base, args.model,
-                                      make_prompt(rng, args.input_len), args.output_len)
+                                      make_prompt(rng, args.input_len), out_len)
                 all_results.append(r)
                 if in_window:
-                    if check(r, args.output_len):
+                    if check(r, out_len):
                         counted.append(r)
                     else:
                         errors += 1
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 429:
+                    # 실제 클라이언트처럼 Retry-After만큼 기다렸다 다시 (안 기다리면 거절이 초당 수만 건 쏟아짐)
+                    if in_window:
+                        rejected += 1
+                        pending_counted -= 1
+                        in_window = False
+                    await asyncio.sleep(float(e.response.headers.get("Retry-After", "1")))
+                elif in_window:
+                    errors += 1
             except Exception:
                 if in_window:
                     errors += 1
@@ -301,7 +320,7 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
         r = {k: v for k, v in r.items() if k != "chunks"}
         r["t_send"] -= w0                # 측정 구간 시작 기준 상대 시각 (프로세스 간 비교 가능)
         slim.append(r)
-    return {"counted": slim, "tokens_in_win": tokens_in_win, "errors": errors,
+    return {"counted": slim, "tokens_in_win": tokens_in_win, "errors": errors, "rejected": rejected,
             "cpu_pct": (marks["cpu1"] - marks["cpu0"]) / (marks["wall1"] - marks["wall0"]) * 100,
             "end_epoch": time.time()}
 
@@ -355,11 +374,15 @@ async def run_closed(client, args, rng) -> tuple[dict, dict]:
     counted = [r for g in groups for r in g["counted"]]
     cpus = [g["cpu_pct"] for g in groups]
     summary = {"load": N, "procs": P, "errors": sum(g["errors"] for g in groups),
+               "rejected": sum(g.get("rejected", 0) for g in groups),
                "tok_s": sum(g["tokens_in_win"] for g in groups) / args.measure_s,
                "req_s": len(counted) / args.measure_s,
                "drain_s": max(g["end_epoch"] for g in groups) - W1}
     if counted:
         summary.update(latency_stats(counted))
+    if args.output_mix and counted:      # 길이별: 짧은 요청이 긴 요청 때문에 늦어지는지 (E12)
+        summary["by_len"] = {n: latency_stats([r for r in counted if r["n_out"] == n])
+                             for n in sorted({r["n_out"] for r in counted})}
     summary.update(server_summary(before, after))
     summary["client_cpu_pct"] = max(cpus)           # 가장 바쁜 프로세스 기준 (병목 판단)
     summary["client_cpu_pcts"] = cpus
@@ -382,12 +405,15 @@ def print_summary(args, s: dict) -> None:
               f"min {s['makespan_min']:8.1f} max {s['makespan_max']:8.1f} ms | CV {s['cv']:.1f}%")
     else:
         print(f"closed N={s['load']} procs {s['procs']} warmup {args.warmup_s:.0f}s measure {args.measure_s:.0f}s "
-              f"(drain {s['drain_s']:.1f}s) | errors {s['errors']}")
+              f"(drain {s['drain_s']:.1f}s) | errors {s['errors']} | rejected(429) {s.get('rejected', 0)}")
     print(f"  처리량 {s['tok_s']:,.0f} tok/s | {s['req_s']:.2f} req/s | 요청 {s.get('n_requests', 0)}개")
     if not s.get("n_requests"):
         return
     for name, unit in (("ttft", "ms"), ("tpot", "ms"), ("itl", "ms"), ("e2e", "ms")):
-        print(f"  {name.upper():4} p50 {s[name + '_p50']:8.2f} p90 {s[name + '_p90']:8.2f} p99 {s[name + '_p99']:8.2f} {unit}")
+        print(f"  {name.upper():4} p50 {s[name + '_p50']:8.2f} p90 {s[name + '_p90']:8.2f} p95 {s[name + '_p95']:8.2f} p99 {s[name + '_p99']:8.2f} {unit}")
+    for n, b in (s.get("by_len") or {}).items():
+        print(f"  [출력 {n}토큰] {b['n_requests']}개 | TTFT p50 {b['ttft_p50']:.1f} p95 {b['ttft_p95']:.1f} p99 {b['ttft_p99']:.1f} | "
+              f"E2E p50 {b['e2e_p50']:.1f} p95 {b['e2e_p95']:.1f} p99 {b['e2e_p99']:.1f} ms")
     print(f"  [평균 비교] TTFT client {s['ttft_mean']:7.2f} | server {g('server_ttft_mean'):7.2f} "
           f"(queue {g('server_queue_mean'):.2f}, prefill {g('server_prefill_mean'):.2f}, render {g('server_render_mean'):.2f}) ms")
     print(f"  [평균 비교] TPOT client {s['tpot_mean']:7.2f} | server {g('server_tpot_mean'):7.2f} ms")
@@ -481,6 +507,7 @@ async def main() -> None:
     ap.add_argument("--mode", choices=["single", "burst", "closed"], default="single")
     ap.add_argument("--input-len", type=int, default=128)
     ap.add_argument("--output-len", type=int, default=128)
+    ap.add_argument("--output-mix", default=None, help="closed: 출력 길이 섞기, 예: 16:0.8,120:0.2 (--output-len 대신)")
     ap.add_argument("--n", type=int, default=5, help="single: 순서대로 보낼 요청 수")
     ap.add_argument("--batch", type=int, default=1, help="burst: 한꺼번에 보낼 요청 수 B")
     ap.add_argument("--warmup", type=int, default=5, help="burst: 버리는 반복 수 (모드 A와 같음)")

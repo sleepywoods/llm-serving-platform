@@ -1,0 +1,11 @@
+Warning: PollingInterval is configured but is not relevant for scaling. It only affects scaling when minReplicaCount = 0, idleReplicaCount is set, or useCachedMetrics is enabled, but it still controls how often KEDA refreshes the ScaledObject status conditions and events
+[02:21:32] ScaledObject waiting (threshold 10)
+[02:21:38] 시작 조건 OK
+[02:21:45] 단계 1: N=32 180s 시작
+[02:25:13] 단계 1 끝 (status=1)
+[02:25:19] 단계 2: N=112 720s 시작
+[02:37:59] 단계 2 끝 (status=1)
+[02:38:05] 단계 3: N=32 480s 시작
+[02:46:32] 단계 3 끝 (status=1)
+[02:46:32] 부하 끝, 축소 관찰 420 s
+[02:53:32] 완료: results/eks/e8/waiting_timeline.tsv

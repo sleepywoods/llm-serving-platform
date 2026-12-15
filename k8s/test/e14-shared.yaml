@@ -1,0 +1,181 @@
+# E14 한 GPU에 모델 2개: g5.xlarge(A10G 24 GB) 1장을 시분할(time-slicing)로 나눠 sft30m + gpt2-xl을 함께 올림
+#   - device plugin이 GPU 1장을 nvidia.com/gpu 2개로 알림 (노드 라벨 nvidia.com/device-plugin.config=shared, e14-device-plugin.yaml)
+#   - 시분할은 메모리·연산을 격리하지 않음 → vLLM마다 --gpu-memory-utilization으로 메모리를 직접 나눔 (합 < 1)
+#   - CPU도 4 vCPU를 나눠 씀 (모델별 GPU일 때는 각자 4 vCPU)
+#   - 본 서비스와 섞이지 않게 라벨·Service 이름을 따로 둠
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu-shared
+spec:
+  template:
+    metadata:
+      labels:
+        nvidia.com/gpu.present: "true"
+        nvidia.com/device-plugin.config: shared
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: gpu }
+      requirements:
+        - { key: node.kubernetes.io/instance-type, operator: In, values: ["g5.xlarge"] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: ["on-demand"] }
+      taints:
+        - { key: nvidia.com/gpu, value: "true", effect: NoSchedule }
+      expireAfter: 720h
+  limits: { cpu: "4" }     # 1대만
+  disruption: { consolidationPolicy: WhenEmpty, consolidateAfter: 2m }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sft30m-shared
+  namespace: serving
+  labels: { app: sft30m-shared }
+spec:
+  replicas: 1   # KEDA가 관리 (ScaledObject 적용 후 이 값은 처음 한 번만 쓰임)
+  selector:
+    matchLabels: { app: sft30m-shared }
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: sft30m-shared }
+    spec:
+      terminationGracePeriodSeconds: 60
+      nodeSelector: { karpenter.sh/nodepool: gpu-shared }
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: vllm
+          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/mirror/vllm-openai:v0.35.0
+          args:
+            - skmbkang/tinystories-gpt2-30m-sft
+            - --port=8000
+            - --gpu-memory-utilization=0.25
+            - --dtype=float16
+            - --max-model-len=256
+            - --no-enable-prefix-caching
+            - --shutdown-timeout=25
+            # 파드당 동시 처리 상한 = N*(7-2: sft30m g4dn은 N=64까지 보통 SLO 통과). 기본 256이면 SLO가 깨진 뒤에야 대기열이 생김
+            - --max-num-seqs=64
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: HF_HOME, value: /cache/huggingface }   # 모델 다운로드 위치 (다음 단계: S3 → 로컬 캐시)
+          resources:
+            # g4dn.xlarge 할당 가능 3.92 CPU / 15.5 GiB. vLLM API 서버가 CPU를 많이 씀(7-2: sft30m은 CPU 병목)
+            requests: { cpu: "1500m", memory: 5Gi, nvidia.com/gpu: 1 }
+            limits: { memory: 7Gi, nvidia.com/gpu: 1 }
+          startupProbe:
+            # 시작(이미지 pull 뒤 엔진 준비 약 1~2분) 동안은 liveness를 보류. 최대 5분
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            # 엔진이 죽었는데 프로세스만 살아 있는 경우 재시작. 일시적 지연에 재시작하지 않게 넉넉히
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: { seconds: 15 }   # 쿠버네티스 내장 sleep (컨테이너 안에 sleep 바이너리 불필요)
+          volumeMounts:
+            - { name: cache, mountPath: /cache }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: cache
+          emptyDir: { sizeLimit: 20Gi }        # 파드가 사라지면 같이 사라짐 → 매 시작마다 다운로드 (E9 개선 대상)
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }   # docker --ipc=host 대신: PyTorch 프로세스 간 공유 메모리
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sft30m-shared, namespace: serving }
+spec:
+  selector: { app: sft30m-shared }
+  ports: [{ name: http, port: 8000, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpt2-xl-shared
+  namespace: serving
+  labels: { app: gpt2-xl-shared }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gpt2-xl-shared }
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: gpt2-xl-shared }
+    spec:
+      serviceAccountName: model-reader
+      terminationGracePeriodSeconds: 60
+      nodeSelector: { karpenter.sh/nodepool: gpu-shared }
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: vllm
+          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/mirror/vllm-openai:v0.35.0
+          args:
+            # 경로 규칙 models/<HF 모델 ID>/<커밋 sha>/ (k8s/tools/model_mirror.py가 sha256 검증 후 올린 리비전)
+            - s3://llm-platform-models-547476790396/models/openai-community/gpt2-xl/15ea56dee5df4983c59b2538573817e1667135e2/
+            - --served-model-name=openai-community/gpt2-xl   # 라우터·클라이언트가 쓰는 이름 (경로 대신)
+            - --port=8000
+            - --gpu-memory-utilization=0.60
+            - --dtype=float16
+            - --max-model-len=1024          # gpt2-xl n_positions. 측정은 128/128이었지만 서비스는 모델 한도까지 허용
+            - --no-enable-prefix-caching
+            - --shutdown-timeout=25
+            - --max-num-seqs=128            # 7-3: g5 gpt2-xl 보통 SLO N* = 128
+            - --load-format=runai_streamer  # S3 → CPU 버퍼 → GPU 직접 (동시 읽기 기본 16)
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: AWS_REGION, value: us-east-1 }
+          resources:
+            # g5.xlarge 4 vCPU / 16 GiB
+            requests: { cpu: "1500m", memory: 5Gi, nvidia.com/gpu: 1 }
+            limits: { memory: 7Gi, nvidia.com/gpu: 1 }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: { seconds: 15 }
+          volumeMounts:
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gpt2-xl-shared, namespace: serving }
+spec:
+  selector: { app: gpt2-xl-shared }
+  ports: [{ name: http, port: 8000, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: e14-shared-ingress, namespace: serving }
+spec:
+  podSelector:
+    matchExpressions: [{ key: app, operator: In, values: [sft30m-shared, gpt2-xl-shared] }]
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: loadtest } } }]
+      ports: [{ port: 8000, protocol: TCP }]

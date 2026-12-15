@@ -1,0 +1,10 @@
+ready (waited 1.1s)
+closed N=16 procs 1 warmup 10s measure 120s (drain 3.2s) | errors 0 | rejected(429) 0
+  처리량 1,214 tok/s | 9.60 req/s | 요청 1152개
+  TTFT p50   100.37 p90   138.29 p95   146.63 p99   158.59 ms
+  TPOT p50    12.46 p90    12.75 p95    12.83 p99    12.94 ms
+  ITL  p50    12.01 p90    12.57 p95    12.98 p99    25.29 ms
+  E2E  p50  1685.32 p90  1692.37 p95  1695.21 p99  1702.65 ms
+  [평균 비교] TTFT client  104.30 | server   93.22 (queue 0.02, prefill 77.62, render 1.14) ms
+  [평균 비교] TPOT client   12.44 | server   12.44 ms
+  덩어리당 토큰 1.000 | 클라이언트 CPU 최대 16% (프로세스별 16, 코어 1개 = 100%)

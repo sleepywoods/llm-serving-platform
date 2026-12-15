@@ -1,0 +1,9 @@
+variant	gpu
+threshold	0.55
+load_start	2026-12-15T02:54:06
+load_end	2026-12-15T03:19:01
+end	2026-12-15T03:26:01
+query	sum(avg_over_time(DCGM_FI_DEV_GPU_UTIL_RATIO{exported_namespace="serving", exported_pod=~"sft30m-.*"}[1m]))
+phase1_start	2026-12-15T02:54:12
+phase2_start	2026-12-15T02:57:48
+phase3_start	2026-12-15T03:10:33
