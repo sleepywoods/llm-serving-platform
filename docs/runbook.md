@@ -71,3 +71,8 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 - 수동 테스트: Alertmanager API `POST /api/v2/alerts`에 `severity=warning` 알림 1건 (endsAt 3분 뒤면 해소 메시지까지 확인)
   - Windows에서는 본문을 UTF-8 파일로 만들어 `curl --data-binary @alert.json`으로 보냄. `-d "한글"`은 명령줄 인자가 cp949로 바뀌어 Slack에서 깨짐(2026-12-14 실제로 겪음)
 - 한계: Watchdog(항상 발화하는 생존 신호)을 외부 heartbeat 서비스로 보내지 않아, Prometheus·Alertmanager 자체가 죽으면 아무 알림도 오지 않음 (남은 과제)
+
+## 노드 비우기 (drain, 노드 교체·업그레이드)
+- 모델마다 PDB(minAvailable 1)가 있어 **파드가 1대뿐이면 drain이 끝나지 않음** (서비스를 지키려고 막는 것이지 고장이 아님)
+- 순서: 2대로 늘림(KEDA 모델은 `--set autoscaling.minReplicas=2`, 아니면 `--set replicas=2`) → 새 파드 Ready 확인 → drain → 원래 값으로
+- 교체용 노드가 필요하므로 GPU 할당량 1대분이 비어 있어야 함 (E11: 없으면 9분 넘게 거절)

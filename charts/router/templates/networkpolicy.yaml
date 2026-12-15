@@ -3,13 +3,13 @@
 #     API 키 없이 바로 요청할 수 있음 = 라우터의 인증·요청량 제한을 우회
 # 원칙: serving의 들어오는 트래픽은 기본 차단, 필요한 경로만 명시적으로 허용
 #   ALB(퍼블릭 서브넷) → router:8080 → vLLM:8000,  Prometheus(monitoring) → 둘 다 지표 수집,  부하 테스트 Job → vLLM 직접(측정용)
-# 라우터(인터넷에 노출된 유일한 파드)는 나가는 트래픽도 제한: DNS와 vLLM만 → 라우터가 뚫려도 다른 곳으로 못 감
+# 나가는 트래픽도 제한: 라우터는 DNS와 vLLM만, vLLM은 DNS·모델 저장소(443)·Pod Identity 에이전트만 → 뚫려도 클러스터 안 다른 곳으로 못 감
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-ingress
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   podSelector: {}          # serving의 모든 파드
   policyTypes: [Ingress]   # 허용 규칙이 없으므로 들어오는 트래픽 전부 차단 (아래 정책들이 구멍을 뚫음)
@@ -18,16 +18,16 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: router-ingress
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
     matchLabels: { app: router }
   policyTypes: [Ingress]
   ingress:
     - from:   # ALB 노드는 퍼블릭 서브넷에 있음 (target-type ip: ALB가 파드 IP로 직접 보냄). 인터넷 쪽 제한은 ALB 보안 그룹(내 IP/32)
-        - ipBlock: { cidr: 10.0.0.0/24 }
-        - ipBlock: { cidr: 10.0.1.0/24 }
-        - ipBlock: { cidr: 10.0.2.0/24 }
+        {{- range .Values.albSubnetCidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
         - podSelector:
             matchLabels: { app: loadtest }   # 라우터 경유 부하 테스트
       ports: [{ port: 8080, protocol: TCP }]
@@ -40,11 +40,10 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: vllm-ingress
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
-    matchExpressions:
-      - { key: app, operator: In, values: [sft30m, gpt2-xl] }
+    matchLabels: { role: vllm }
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -60,7 +59,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: router-egress
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
     matchLabels: { app: router }
@@ -74,6 +73,33 @@ spec:
       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
     - to:
         - podSelector:
-            matchExpressions:
-              - { key: app, operator: In, values: [sft30m, gpt2-xl] }
+            matchLabels: { role: vllm }
       ports: [{ port: 8000, protocol: TCP }]
+---
+# vLLM이 나가는 곳. 공개 모델 파일을 읽어 실행하는 파드라, 뚫렸을 때 옆으로 번지지 않게 클러스터·VPC 안쪽을 막음
+#   한계: 443은 인터넷 전체가 열려 있어 바깥으로 보내는 것은 못 막음. NetworkPolicy는 도메인 이름으로 제한할 수 없고
+#   S3·HF의 IP는 넓고 바뀜 → 모든 모델을 S3로 옮긴 뒤 S3 IP 대역으로 좁히는 것이 다음 단계
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vllm-egress
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: { role: vllm }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to:   # S3(게이트웨이 엔드포인트도 목적지 IP는 공인 IP) 또는 HF Hub. 사설 대역과 링크 로컬(인스턴스 메타데이터)은 제외
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports: [{ port: 443, protocol: TCP }]
+    - to:   # EKS Pod Identity 에이전트(노드 안): S3 읽기 자격 증명. 막으면 모델을 못 받아 시작 실패
+        - ipBlock: { cidr: 169.254.170.23/32 }
+      ports: [{ port: 80, protocol: TCP }]

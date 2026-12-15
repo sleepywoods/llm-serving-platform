@@ -1,4 +1,4 @@
-# E8 스케일링 지표 비교용 ScaledObject 템플릿 (k8s/keda/sft30m-scaledobject.yaml과 같은 동작, 지표·기준값만 바뀜)
+# E8 스케일링 지표 비교용 ScaledObject 템플릿 (charts/model의 ScaledObject와 같은 동작, 지표·기준값만 바뀜)
 #   VARIANT=gpu      QUERY=GPU 사용률 합(DCGM)          THRESHOLD=파드당 목표 사용률(%)
 #   VARIANT=waiting  QUERY=sum(waiting)                  THRESHOLD=파드당 대기 요청 수
 #   VARIANT=total    QUERY=sum(running)+sum(waiting)     THRESHOLD=48 (7-4 첫 확장과 같음)

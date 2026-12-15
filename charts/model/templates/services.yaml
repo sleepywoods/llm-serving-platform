@@ -1,0 +1,22 @@
+# 일반 Service: 측정·비교용 고정 주소
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: { app: {{ .Release.Name }} }
+  ports:
+    - { name: http, port: 8000, targetPort: http }
+---
+# 라우터용 헤드리스 Service: DNS가 Ready 파드 IP 목록을 돌려줌 → 라우터가 요청 단위로 분배
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-pods
+  namespace: {{ .Release.Namespace }}
+spec:
+  clusterIP: None
+  selector: { app: {{ .Release.Name }} }
+  ports:
+    - { name: http, port: 8000, targetPort: http }

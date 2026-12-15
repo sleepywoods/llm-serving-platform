@@ -5,15 +5,15 @@
 | 경로 | 내용 | 설치 |
 |---|---|---|
 | `karpenter/values.yaml` | Karpenter 1.15.4 컨트롤러 | helm |
-| `karpenter/gpu.yaml` | GPU EC2NodeClass + NodePool (g4dn/g5/g6/g6e xlarge, 온디맨드, cpu 8 한도) | kubectl |
+| `karpenter/gpu.yaml` | GPU EC2NodeClass + NodePool (g4dn/g5/g6/g6e xlarge, 온디맨드, cpu 16 한도) | kubectl |
 | `nvidia/values.yaml` | NVIDIA device plugin 0.20.2 | helm |
 | `tools/image-mirror-job.yaml` | Docker Hub → ECR 이미지 복사 Job (Pod Identity) | envsubst + kubectl |
 | `test/gpu-smoke.yaml` | GPU 노드 생성 → nvidia-smi 확인 | envsubst + kubectl |
-| `serving/gpt2-xl.yaml` | gpt2-xl (g5.xlarge), S3에서 vLLM이 직접 스트리밍 로드 | kubectl |
 | `tools/model-mirror-job.yaml` + `tools/model_mirror.py` | HF → S3 모델 복사 (sha256 검증, manifest) | configmap + envsubst + kubectl |
 | `lbc/values.yaml` | AWS Load Balancer Controller 3.7.1 (Ingress → ALB) | helm |
-| `router/ingress.yaml` | 라우터 외부 진입 ALB (내 IP/32만, HTTP) | envsubst + kubectl |
-| `security/networkpolicy.yaml` | serving 네트워크 정책 (기본 차단 + 허용 경로) | kubectl |
+| `security/np-test.sh` | 네트워크 정책 적용 전/후 확인 | bash |
+| `../charts/model` + `../deploy/<모델>.yaml` | 모델 1개 = 릴리스 1개 (vLLM, Service, KEDA, PDB) | helm |
+| `../charts/router` + `../deploy/router.yaml` | 라우터, ALB Ingress, serving 공통 정책(NetworkPolicy, 지표 수집) | helm |
 | `karpenter/gpu-ebs-cache.yaml` | E9 실험용: containerd를 EBS(스냅샷) 볼륨에 | sed + kubectl |
 | `bootstrap.sh` | 위 전부를 순서대로 복원 (GPU는 0대로) | bash |
 
@@ -48,7 +48,6 @@ helm upgrade --install kps prometheus-community/kube-prometheus-stack --version 
   --namespace monitoring --create-namespace -f k8s/monitoring/values.yaml --wait
 helm upgrade --install dcgm gpu-helm-charts/dcgm-exporter --version 4.10.0 \
   --namespace monitoring -f k8s/monitoring/dcgm-values.yaml
-kubectl apply -f k8s/monitoring/vllm-podmonitor.yaml
 
 # 알림·비용: 기록 규칙(가격표 × 노드 → 시간당 비용)과 알림 규칙, 비용 대시보드
 #   대응 절차는 docs/runbook.md, 알림 수신자는 아직 없음(Alertmanager UI에서만 확인)
@@ -65,7 +64,7 @@ kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 ```
 
 ## 복원 (destroy 후 다시 만들 때)
-`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> [API 키 파일]` (약 20분 + 4분)
+`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> [API 키 해시 파일]` (약 20분 + 4분)
 
 ## 정리
 ```bash
@@ -79,23 +78,35 @@ kubectl get nodeclaims               # 비었는지 확인
 `terraform destroy`를 먼저 하면 Karpenter·LB Controller가 사라져 GPU EC2·ALB가 고아로 남을 수 있다 → 위 순서가 중요.
 destroy가 서브넷 DependencyViolation으로 멈추면: VPC 안 `available` 상태 ENI(`aws-K8S-i-...`, 종료된 노드의 VPC CNI 것)와 남은 보안 그룹을 확인해 지우고 다시 destroy
 
-## 라우터 (k8s/router/router.yaml)
-API 키 원본은 Secrets Manager `llm-platform/router-api-keys` (infra/registry). 키는 git 밖에서 만들고 출력하지 않는다:
+## 모델과 라우터 배포 (Helm)
+```bash
+helm upgrade --install sft30m charts/model -n serving -f deploy/sft30m.yaml
+helm upgrade --install router charts/router -n serving -f deploy/router.yaml \
+  --set-string image.tag=<git sha 12자> --set-string ingress.inboundCidr=<내 IP>/32
+helm history sft30m -n serving        # 배포 이력
+helm rollback sft30m <번호> -n serving
 ```
-python -c "import secrets;print('sk-'+secrets.token_urlsafe(32))" > <scratch>/router-api-key
-aws secretsmanager put-secret-value --profile llm-platform --secret-id llm-platform/router-api-keys --secret-string file://<scratch>/router-api-key
-ROUTER_TAG=<git sha> envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f -
+- **모델 추가**: `deploy/<이름>.yaml` 작성 + `deploy/router.yaml`의 `models`에 한 줄. 네트워크 정책·지표 수집은 파드 라벨 `role: vllm`으로 자동 적용
+- 잘못된 값(오타, `latest`, 종료 시간 부족, KEDA 기준 ≥ 동시 처리 상한)은 배포 전에 거부됨
+- 라우터를 배포할 때 `--set` 두 값을 매번 함께 넣어야 함 (빠지면 스키마 검사에서 실패)
+
+### 모델 켜기 / 끄기
+- KEDA 모델 끄기: `helm upgrade sft30m charts/model -n serving -f deploy/sft30m.yaml --set autoscaling.paused=true`
+- 켜기: 같은 명령에서 `--set`만 뺌. 0대에서 1대로 안 늘면 `kubectl -n serving scale deploy/sft30m --replicas=1` (0대에는 지표가 없어 HPA가 늘리지 못함)
+- KEDA가 없는 모델: `--set replicas=0` 또는 `1`
+
+## API 키
+라우터 비밀에는 키의 **해시만** 둔다. 원문은 만들 때 한 번 파일로 나오고, 그 파일을 사용자에게 안전하게 전달한 뒤 지운다.
+```bash
+python router/make_key.py alice <git 밖 경로>/alice.key 32 >> <git 밖 경로>/router-key-hashes   # 마지막 숫자 = 모델당 동시 요청 상한(생략 가능)
+aws secretsmanager put-secret-value --profile llm-platform --secret-id llm-platform/router-api-keys --secret-string file://<...>/router-key-hashes
+kubectl -n serving rollout restart deploy/router     # 라우터는 시작할 때만 읽음
 ```
-- 파드(SA router) → Pod Identity → Secrets Store CSI 드라이버 + AWS 프로바이더가 `/etc/router/api-keys`로 마운트 (쿠버네티스 Secret 없음)
-- 키 교체: `put-secret-value` → `kubectl -n serving rollout restart deploy/router` (라우터는 시작할 때만 읽음, 드라이버 자동 갱신 끔)
-- 부하 테스트를 라우터 경유로: `BASE=http://router.serving` (Job의 SA loadtest가 같은 비밀을 마운트해 LLM_API_KEY로 씀)
+- 해시 파일은 전체 목록이다. 한 줄을 빼고 다시 넣으면 그 키는 폐기됨
+- 부하 테스트 Job은 자기 키 원문을 `llm-platform/loadtest-api-key`에서 읽는다 (이름 `loadtest`로 만들어 해시는 라우터 비밀에, 원문은 이 비밀에)
 
-## 네트워크 정책 (k8s/security/networkpolicy.yaml)
-- serving 들어오는 트래픽 기본 차단. 허용: ALB(퍼블릭 서브넷)·loadtest·monitoring → router:8080, router·loadtest·monitoring → vLLM:8000
-- 라우터 나가는 트래픽은 DNS와 vLLM만. 확인: `bash k8s/security/np-test.sh <ALB 주소> <키 파일>`
-- 새 파드가 vLLM에 직접 붙어야 하면 라벨 `app: loadtest`를 주거나 정책에 추가 (아니면 조용히 연결 시간 초과)
-
-## KEDA 일시 정지 / 재개
-- 정지(GPU 0대): `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas="0" --overwrite`
-- 재개: 주석 제거 후 직접 1대 (0대에서는 지표가 없어 HPA가 늘리지 못함)
-  `kubectl -n serving annotate scaledobject sft30m autoscaling.keda.sh/paused-replicas-` → `kubectl -n serving scale deploy/sft30m --replicas=1`
+## 네트워크 정책 (charts/router/templates/networkpolicy.yaml)
+- 들어오는 트래픽 기본 차단. 허용: ALB(퍼블릭 서브넷)·loadtest·monitoring → router:8080, router·loadtest·monitoring → vLLM:8000
+- 나가는 트래픽: 라우터는 DNS·vLLM만. vLLM은 DNS·인터넷 443(S3, HF)·Pod Identity 에이전트만 (사설 대역과 인스턴스 메타데이터 차단)
+- 확인: `bash k8s/security/np-test.sh <ALB 주소> <키 원문 파일>`
+- 위반은 오류가 아니라 연결 시간 초과로 보임

@@ -1,0 +1,146 @@
+# 검사(모든 PR·push) → 이미지 빌드·스캔·ECR push(main push만)
+# - AWS 장기 키 없음: build 작업만 OIDC로 임시 자격 증명을 받음 (infra/registry/github-actions.tf)
+# - 외부 액션은 태그가 아니라 커밋 SHA로 고정: 태그는 나중에 다른 코드로 바뀔 수 있음
+# - 이미지 태그 = git SHA 앞 12자. latest 없음
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  router-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash router/run_tests.sh
+
+  charts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.3 }
+      - name: 모든 배포 값으로 렌더링
+        run: |
+          for f in deploy/*.yaml; do
+            name=$(basename "$f" .yaml)
+            if [ "$name" = router ]; then
+              args=(charts/router --set-string image.tag=0000000 --set-string ingress.inboundCidr=203.0.113.7/32)
+            else
+              args=(charts/model)
+            fi
+            echo "== $name"
+            helm lint "${args[@]}" -f "$f"
+            helm template "$name" "${args[@]}" -n serving -f "$f" > /dev/null
+          done
+      - name: 라우터 목록의 모델마다 배포 값이 있는지
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, yaml
+          models = yaml.safe_load(open("deploy/router.yaml", encoding="utf-8"))["models"]
+          bad = []
+          for model_id, release in models.items():
+              f = pathlib.Path(f"deploy/{release}.yaml")
+              if not f.exists():
+                  bad.append(f"{model_id}: {f} 없음")
+              elif yaml.safe_load(f.read_text(encoding="utf-8"))["model"]["id"] != model_id:
+                  bad.append(f"{f}: model.id가 라우터의 {model_id}와 다름")
+          sys.exit("\n".join(bad))
+          PY
+
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: { terraform_version: 1.17.3 }
+      - run: terraform fmt -check -recursive infra
+      # plan은 하지 않음: state가 로컬에 있어 Actions가 볼 수 없음 (S3 backend로 옮기면 가능)
+      - run: |
+          for d in infra/*/; do
+            echo "== $d"
+            terraform -chdir="$d" init -backend=false -input=false > /dev/null
+            terraform -chdir="$d" validate
+          done
+
+  build:
+    needs: [router-tests, charts, terraform]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write   # OIDC 신분증 발급. 이 작업에만
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: router, context: router, dockerfile: router/Dockerfile, paths: "router/app.py router/requirements.txt router/Dockerfile" }
+          - { image: loadtest-client, context: ., dockerfile: loadtest/Dockerfile.client, paths: "loadtest/vllm_client.py loadtest/vllm_sweep.py loadtest/Dockerfile.client" }
+    env:
+      AWS_REGION: us-east-1
+      REGISTRY: 547476790396.dkr.ecr.us-east-1.amazonaws.com
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: 이 이미지의 파일이 바뀌었나
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          PATHS: ${{ matrix.paths }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # 수동 실행이거나 비교할 이전 커밋이 없으면 빌드
+          # shellcheck disable=SC2086  # PATHS는 공백으로 나눈 파일 목록
+          if [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" "$GITHUB_SHA" -- $PATHS; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "변경 없음 → 건너뜀" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: steps.changed.outputs.run == 'true'
+        with:
+          role-to-assume: arn:aws:iam::547476790396:role/llm-platform-github-ecr-push
+          aws-region: us-east-1
+      - name: 빌드·push
+        if: steps.changed.outputs.run == 'true'
+        env:
+          TAG: ${{ steps.changed.outputs.tag }}
+          CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          if aws ecr describe-images --repository-name "$IMAGE" --image-ids imageTag="$TAG" > /dev/null 2>&1; then
+            echo "$IMAGE:$TAG 이미 있음 (재실행) → 빌드 생략"; exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          # --provenance=false: 켜 두면 여러 매니페스트를 묶은 목록(index)이 되어 ECR 기본 스캔 결과가 붙지 않음
+          docker buildx build --provenance=false --platform linux/amd64 --build-arg ROUTER_VERSION="$TAG" \
+            -f "$DOCKERFILE" -t "$REGISTRY/$IMAGE:$TAG" --push "$CONTEXT"
+      - name: 취약점 스캔 결과 (CRITICAL이 있으면 실패)
+        if: steps.changed.outputs.run == 'true'
+        env:
+          TAG: ${{ steps.changed.outputs.tag }}
+        run: |
+          # 스캔이 끝나지 않거나 지원되지 않는 이미지면 여기서 실패 (확인하지 못한 것을 통과로 치지 않음)
+          aws ecr wait image-scan-complete --repository-name "$IMAGE" --image-id imageTag="$TAG"
+          counts=$(aws ecr describe-image-scan-findings --repository-name "$IMAGE" --image-id imageTag="$TAG" \
+            --query 'imageScanFindings.findingSeverityCounts' --output json)
+          echo "\`$IMAGE:$TAG\` $(echo "$counts" | jq -c .)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(echo "$counts" | jq '.CRITICAL // 0')" -eq 0

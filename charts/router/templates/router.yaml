@@ -1,12 +1,12 @@
 # 라우터: 사용자 입구. 요청마다 모델 → Ready 파드 중 진행 중 요청이 가장 적은 파드로 보냄
-# API 키 원본: Secrets Manager llm-platform/router-api-keys (infra/registry). 값 넣기는 k8s/README.md "라우터"
+# API 키 원본: Secrets Manager llm-platform/router-api-keys (infra/registry). 키 원문이 아니라 해시만 있음. 만들기는 k8s/README.md "API 키"
 #   파드(SA router) → Pod Identity(infra/eks/secrets.tf) → Secrets Store CSI 드라이버 + AWS 프로바이더가 파일로 마운트
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: router
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 ---
 # 어떤 비밀을 어떤 파일 이름으로 마운트할지. 실제 조회는 파드가 뜰 때 노드의 CSI 드라이버가 함
 #   (비밀 값이 쿠버네티스 Secret 객체·etcd에 남지 않음: syncSecret을 쓰지 않음)
@@ -14,7 +14,7 @@ apiVersion: secrets-store.csi.x-k8s.io/v1
 kind: SecretProviderClass
 metadata:
   name: router-api-keys
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   provider: aws
   parameters:
@@ -24,29 +24,13 @@ spec:
         objectType: "secretsmanager"
         objectAlias: "api-keys"   # 파일 이름 = /etc/router/api-keys (라우터 코드 그대로)
 ---
-# vLLM 파드 목록용 헤드리스 Service: ClusterIP 없이 DNS가 Ready 파드 IP를 모두 돌려줌
-# (일반 Service sft30m은 그대로 둠: KEDA·측정·비교용)
-apiVersion: v1
-kind: Service
-metadata:
-  name: sft30m-pods
-  namespace: serving
-spec:
-  clusterIP: None
-  selector:
-    app: sft30m
-  ports:
-    - name: http
-      port: 8000
-      targetPort: http
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: router
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicas }}
   selector:
     matchLabels: { app: router }
   template:
@@ -63,14 +47,16 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: router
-          image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/router:${ROUTER_TAG}
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
           ports:
             - { name: http, containerPort: 8080 }
           env:
             - name: ROUTER_MODELS
-              value: '{"skmbkang/tinystories-gpt2-30m-sft": "sft30m-pods.serving.svc.cluster.local:8000", "openai-community/gpt2-xl": "gpt2-xl-pods.serving.svc.cluster.local:8000"}'
+              value: {{ include "router.models" . | quote }}
             - { name: ROUTER_API_KEYS_FILE, value: /etc/router/api-keys }
-            - { name: ROUTER_RESOLVE_INTERVAL_S, value: "5" }
+            - { name: ROUTER_RESOLVE_INTERVAL_S, value: {{ .Values.resolveIntervalSeconds | quote }} }
+            - { name: ROUTER_MAX_INFLIGHT_PER_BACKEND, value: {{ .Values.maxInflightPerBackend | quote }} }
+            - { name: ROUTER_MAX_INFLIGHT_PER_KEY, value: {{ .Values.maxInflightPerKey | quote }} }
           volumeMounts:
             - { name: api-keys, mountPath: /etc/router, readOnly: true }
           resources:
@@ -103,7 +89,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: router
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   selector: { app: router }
   ports:
@@ -113,7 +99,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: router
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   selector:
     matchLabels: { app: router }

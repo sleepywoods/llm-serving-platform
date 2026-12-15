@@ -30,12 +30,36 @@ resource "aws_eks_pod_identity_association" "router" {
   role_arn        = aws_iam_role.router.arn
 }
 
-# 부하 테스트 Job(SA loadtest)도 라우터를 "사용자"로 호출하므로 같은 키를 읽음 → 같은 역할에 연결
+# ---- 부하 테스트 Job → 자기 키 원문 읽기 ----
+# 라우터 비밀에는 해시만 있어 호출에 쓸 수 없음. 부하 테스트는 "사용자"이므로 자기 키 원문만 따로 읽음
+#   → 라우터는 원문을, 부하 테스트는 다른 사용자의 키 목록을 볼 수 없음
+data "aws_secretsmanager_secret" "loadtest_api_key" {
+  name = "llm-platform/loadtest-api-key"
+}
+
+resource "aws_iam_role" "loadtest" {
+  name               = "${local.name}-loadtest"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity_trust.json
+}
+
+resource "aws_iam_role_policy" "loadtest" {
+  name = "ReadLoadtestApiKey"
+  role = aws_iam_role.loadtest.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = data.aws_secretsmanager_secret.loadtest_api_key.arn
+    }]
+  })
+}
+
 resource "aws_eks_pod_identity_association" "loadtest" {
   cluster_name    = aws_eks_cluster.this.name
   namespace       = "serving"
   service_account = "loadtest"
-  role_arn        = aws_iam_role.router.arn
+  role_arn        = aws_iam_role.loadtest.arn
 }
 
 # ---- Alertmanager → Slack 웹훅 URL 읽기 (비밀은 infra/registry) ----

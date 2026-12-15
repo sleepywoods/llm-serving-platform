@@ -1,0 +1,42 @@
+{{- $a := .Values.autoscaling }}
+{{- if $a.enabled }}
+{{- if or (lt (int $a.threshold) 1) (ge (int $a.threshold) (int .Values.vllm.maxNumSeqs)) }}
+{{- fail "autoscaling.threshold는 1 이상, vllm.maxNumSeqs 미만이어야 함 (같거나 크면 파드가 가득 찬 뒤에야 늘어남)" }}
+{{- end }}
+{{- if gt (int $a.minReplicas) (int $a.maxReplicas) }}
+{{- fail "autoscaling.minReplicas가 maxReplicas보다 큼" }}
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  {{- if $a.paused }}
+  annotations:
+    autoscaling.keda.sh/paused-replicas: "0"
+  {{- end }}
+spec:
+  scaleTargetRef:
+    name: {{ .Release.Name }}
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  pollingInterval: 15       # Prometheus 수집 주기와 같게
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0     # 늘리는 건 바로 (어차피 노드 생성에 수 분)
+          policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
+        scaleDown:
+          stabilizationWindowSeconds: 300   # 줄이는 건 5분 동안 계속 낮을 때만
+          policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ $a.prometheus }}
+        query: |
+          sum(vllm:num_requests_running{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}"})
+          + sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}"})
+        threshold: {{ $a.threshold | quote }}
+        ignoreNullValues: "false"   # 지표가 비면 0으로 보지 않고 현재 대수 유지
+{{- end }}

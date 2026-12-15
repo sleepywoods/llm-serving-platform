@@ -162,11 +162,11 @@ output "models_bucket" {
 # 왜: 라우터 API 키를 지금까지 로컬 파일 → kubectl create secret으로 넣음 → 키가 etcd(쿠버네티스 Secret, base64)에만 있고
 #     원본 관리·교체 이력·접근 감사(CloudTrail)가 없음. Secrets Manager를 원본으로 두고 파드가 IAM(Pod Identity)으로 읽게 함
 # 값은 Terraform에 넣지 않음 (state 파일에 평문으로 남음) → 빈 비밀만 만들고 값은 CLI로 넣음:
-#   aws secretsmanager put-secret-value --secret-id llm-platform/router-api-keys --secret-string file://<키 파일>
+#   aws secretsmanager put-secret-value --secret-id llm-platform/router-api-keys --secret-string file://<해시 파일>   (router/make_key.py 출력)
 # 오래 사는 스택에 둠: 클러스터를 지워도 키는 유지. 요금 비밀 1개 월 $0.40 + API 1만 건당 $0.05
 resource "aws_secretsmanager_secret" "router_api_keys" {
   name                    = "llm-platform/router-api-keys"
-  description             = "Router API keys, one per line (read by router pods via Secrets Store CSI + Pod Identity)"
+  description             = "Router API key hashes (SHA-256), one per line (read by router pods via Secrets Store CSI + Pod Identity)"
   recovery_window_in_days = 7 # 지워도 7일간 복구 가능 (그동안 같은 이름 재생성 불가)
 }
 
@@ -187,4 +187,13 @@ resource "aws_secretsmanager_secret" "alertmanager_slack_webhook" {
 
 output "alertmanager_slack_webhook_secret_arn" {
   value = aws_secretsmanager_secret.alertmanager_slack_webhook.arn
+}
+
+# ---- 부하 테스트용 API 키 원문 ----
+# 라우터 비밀(router-api-keys)에는 해시만 넣으므로, 라우터를 "사용자"로 호출하는 부하 테스트 Job은 자기 키 원문을 따로 읽음
+# 요금 월 $0.40. 값은 CLI로 넣음 (k8s/README.md "API 키")
+resource "aws_secretsmanager_secret" "loadtest_api_key" {
+  name                    = "llm-platform/loadtest-api-key"
+  description             = "Plaintext router API key used only by load test jobs"
+  recovery_window_in_days = 7
 }

@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": { "type": "object" },
+    "model": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
+        "s3Uri": { "type": "string", "pattern": "^(s3://.+/models/.+/[0-9a-f]{40}/)?$" }
+      }
+    },
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["repository", "tag"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1, "not": { "const": "latest" } }
+      }
+    },
+    "vllm": {
+      "type": "object", "additionalProperties": false, "required": ["maxModelLen", "maxNumSeqs"],
+      "properties": {
+        "dtype": { "type": "string" },
+        "maxModelLen": { "type": "integer", "minimum": 1 },
+        "maxNumSeqs": { "type": "integer", "minimum": 1 },
+        "extraArgs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "shutdown": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "preStopSeconds": { "type": "integer", "minimum": 1 },
+        "vllmTimeoutSeconds": { "type": "integer", "minimum": 1 },
+        "gracePeriodSeconds": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "startupMaxSeconds": { "type": "integer", "minimum": 30 },
+    "instanceType": { "enum": ["", "g4dn.xlarge", "g5.xlarge", "g6.xlarge", "g6e.xlarge"] },
+    "resources": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "cpu": { "type": "string" }, "memory": { "type": "string" },
+        "memoryLimit": { "type": "string" }, "cacheSizeLimit": { "type": "string" }
+      }
+    },
+    "replicas": { "type": "integer", "minimum": 0 },
+    "pdb": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" } } },
+    "autoscaling": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" }, "paused": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 0 }, "maxReplicas": { "type": "integer", "minimum": 1 },
+        "threshold": { "type": "integer", "minimum": 0 }, "prometheus": { "type": "string" }
+      }
+    }
+  }
+}

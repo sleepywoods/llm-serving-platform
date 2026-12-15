@@ -5,12 +5,19 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: vllm
-  namespace: serving
+  namespace: {{ .Release.Namespace }}
 spec:
   selector:
-    matchExpressions:
-      - { key: app, operator: In, values: [sft30m, gpt2-xl] }
+    matchLabels: { role: vllm }
   podMetricsEndpoints:
     - port: http
       path: /metrics
       interval: 15s
+---
+# S3에서 모델을 읽는 vLLM 파드 공용 (infra/eks/models.tf의 Pod Identity가 이 이름에 연결됨)
+# 모델 릴리스마다 만들면 같은 이름을 서로 소유하려 해서 실패하므로 공통 차트에 둠
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-reader
+  namespace: {{ .Release.Namespace }}

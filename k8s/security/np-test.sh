@@ -25,6 +25,13 @@ for u in http://sft30m-pods.serving.svc.cluster.local:8000/health https://checki
   r=$(kubectl -n serving exec "$RP" -- python -c "import urllib.request as u;u.urlopen('$u',timeout=3);print('OK')" 2>/dev/null || echo BLOCKED)
   printf '%-48s %s\n' "router 파드 → $u" "$r"
 done
+# vLLM 파드에서 나가는 트래픽: 모델 저장소·자격 증명은 되고, 클러스터 안 다른 곳·인스턴스 메타데이터는 막혀야 함
+VP=$(kubectl -n serving get pod -l role=vllm --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
+for t in huggingface.co:443 s3.us-east-1.amazonaws.com:443 169.254.170.23:80 \
+         router.serving:80 kps-grafana.monitoring:80 kubernetes.default:443 169.254.169.254:80; do
+  r=$(kubectl -n serving exec "$VP" -- python3 -c "import socket;socket.create_connection(('${t%:*}',${t#*:}),3);print('OK')" 2>/dev/null || echo BLOCKED)
+  printf '%-48s %s\n' "vLLM 파드 → $t" "$r"
+done
 # 외부(노트북) → ALB → router → vLLM
 c=$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
     -d '{"model":"skmbkang/tinystories-gpt2-30m-sft","prompt":"Once upon a time","max_tokens":8}' "$ALB/v1/completions")

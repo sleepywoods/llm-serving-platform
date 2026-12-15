@@ -1,0 +1,10 @@
+# gpt2-xl (1.5B). g5.xlarge 고정: 7-2·7-3에서 보통 SLO, 20 req/s 이하 비용 1등 ($1.006/h)
+model:
+  id: openai-community/gpt2-xl
+  s3Uri: s3://llm-platform-models-547476790396/models/openai-community/gpt2-xl/15ea56dee5df4983c59b2538573817e1667135e2/
+instanceType: g5.xlarge
+vllm:
+  maxModelLen: 1024     # gpt2-xl n_positions
+  maxNumSeqs: 128       # 7-3: g5에서 보통 SLO N* = 128
+resources:
+  memoryLimit: 13Gi

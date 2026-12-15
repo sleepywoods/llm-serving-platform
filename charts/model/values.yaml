@@ -1,0 +1,48 @@
+# 모든 모델의 공통 기본값. 모델마다 다른 값만 deploy/<이름>.yaml에 쓴다
+# 릴리스 이름이 Deployment·Service 이름이 된다 (예: helm upgrade --install sft30m charts/model -f deploy/sft30m.yaml)
+
+model:
+  id: ""            # (필수) 라우터·클라이언트가 쓰는 이름 = HF 모델 ID
+  s3Uri: ""         # 비우면 HF Hub에서 받음. 넣으면 S3 → GPU로 바로 스트리밍 (디스크에 쓰지 않아 재시작 125 → 81 s, s3-model-store.md)
+                    #   경로 규칙 s3://<버킷>/models/<HF 모델 ID>/<커밋 sha>/
+
+image:
+  repository: 547476790396.dkr.ecr.us-east-1.amazonaws.com/mirror/vllm-openai
+  tag: v0.35.0
+
+vllm:
+  dtype: float16
+  maxModelLen: 0    # (필수)
+  maxNumSeqs: 0     # (필수) 파드당 동시 처리 상한 = SLO를 지키는 최대 동시 요청 수 N*. vLLM 기본 256이면 SLO가 깨진 뒤에야 대기열이 생김
+  extraArgs: []
+
+# 종료 순서 (7-3 E7): 엔드포인트에서 빠짐 → preStop 동안 퍼지기를 기다리며 새 요청도 받음 → SIGTERM → 진행 중 요청 마무리
+#   grace ≥ preStop + shutdownTimeout 이어야 함 (넘으면 SIGKILL). 템플릿이 검사함
+shutdown:
+  preStopSeconds: 15
+  vllmTimeoutSeconds: 25
+  gracePeriodSeconds: 60
+
+# 프로브는 모두 /health. v0.35.0은 엔진 준비 후에야 포트를 엶 → 200 = 처리 가능 (7-3 E6)
+startupMaxSeconds: 300    # 이 시간 안에 준비되지 않으면 재시작 (이미지 pull 시간은 포함되지 않음)
+
+instanceType: ""    # 비우면 Karpenter가 고름. 부하 테스트로 정한 인스턴스가 있으면 고정
+
+resources:          # xlarge = 4 vCPU / 16 GiB. vLLM API 서버가 CPU를 많이 씀 (7-2)
+  cpu: "3"
+  memory: 10Gi
+  memoryLimit: 12Gi
+  cacheSizeLimit: 20Gi    # HF Hub에서 받을 때만
+
+replicas: 1         # autoscaling.enabled=false일 때만 쓰임
+
+autoscaling:        # KEDA. 지표 = running + waiting (E8: waiting만 보면 진동, GPU 사용률은 sft30m에서 확장 안 함)
+  enabled: false
+  paused: false     # true = GPU 0대로 고정 (새 클러스터를 만들 때)
+  minReplicas: 1    # 0대 축소는 E16: 첫 응답 4~5분, 공백이 약 27분보다 길 때만 이득
+  maxReplicas: 1
+  threshold: 0      # 파드당 목표 요청 수. maxNumSeqs보다 작아야 포화 전에 늘어남. 템플릿이 검사함
+  prometheus: http://kps-kube-prometheus-stack-prometheus.monitoring:9090
+
+pdb:
+  enabled: true     # 노드를 비울 때 최소 1대 유지 (E11)

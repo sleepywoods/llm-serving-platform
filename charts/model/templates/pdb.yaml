@@ -1,0 +1,14 @@
+{{- if .Values.pdb.enabled }}
+# 노드를 비울 때(drain) 최소 1대는 남김. E11: 없으면 노드 2대 동시 drain에서 12분 45초 중단, 있으면 실패 0
+#   파드가 1대뿐이면 drain이 막힘 → 먼저 2대로 늘린 뒤 비움 (docs/runbook.md)
+#   갑작스러운 EC2 장애·크래시에는 효과 없음
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+{{- end }}

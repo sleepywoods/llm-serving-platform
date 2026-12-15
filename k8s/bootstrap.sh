@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 클러스터 안 구성 요소를 한 번에 복원한다 (infra/eks terraform apply 직후, Git Bash, 저장소 루트에서)
-#   bash k8s/bootstrap.sh <라우터 이미지 태그> [API 키 파일 경로(git 밖)]
-#   키 파일을 주면 Secrets Manager(llm-platform/router-api-keys)에 새 버전으로 넣음. 이미 있으면 생략 가능
-# - GPU는 띄우지 않는다: sft30m은 replicas 0 + KEDA 일시 정지(0대)로 올림. 실험할 때 README의 "재개"로 1대
+#   bash k8s/bootstrap.sh <라우터 이미지 태그> [API 키 해시 파일 경로]
+#   해시 파일(router/make_key.py가 출력한 줄들)을 주면 Secrets Manager(llm-platform/router-api-keys)에 새 버전으로 넣음. 이미 있으면 생략 가능
+# - GPU는 띄우지 않는다: 모델은 0대로 올림. 실험할 때 README의 "모델 켜기"
 # - 이미지 미러링은 하지 않는다: ECR(infra/registry)은 destroy 대상이 아니라 이미 있음
 # - 단계별 소요 시간을 출력 (재현성 기록용)
 set -euo pipefail
@@ -63,34 +63,29 @@ step "KEDA 2.21.1"
 "$HELM" upgrade --install keda kedacore/keda --version 2.21.1 \
   --namespace keda --create-namespace -f k8s/keda/values.yaml --wait >/dev/null
 
-step "서빙 sft30m (replicas 0, KEDA 일시 정지)"
-sed 's/^  replicas: 1 /  replicas: 0 /' k8s/serving/sft30m.yaml | kubectl apply -f - >/dev/null
-kubectl apply -f k8s/monitoring/vllm-podmonitor.yaml >/dev/null   # serving 네임스페이스가 생긴 뒤
-kubectl annotate -f k8s/keda/sft30m-scaledobject.yaml --local -o yaml \
-  autoscaling.keda.sh/paused-replicas=0 | kubectl apply -f - >/dev/null
+step "serving 네임스페이스"
+kubectl create namespace serving --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# 파드가 ALB 타깃에서 healthy가 되어야 Ready로 치는 readiness gate (E6)
+kubectl label namespace serving elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
 
-step "서빙 gpt2-xl (replicas 0, 모델은 S3에서 스트리밍)"
-sed 's/^  replicas: 1$/  replicas: 0/' k8s/serving/gpt2-xl.yaml | kubectl apply -f - >/dev/null
-
-step "라우터 ($ROUTER_TAG)"
+step "라우터 + 공통 정책 ($ROUTER_TAG)"
 if [ -n "$KEY_FILE" ]; then   # 값은 출력하지 않음
   aws secretsmanager put-secret-value --profile llm-platform --region us-east-1 \
     --secret-id llm-platform/router-api-keys --secret-string "file://$KEY_FILE" >/dev/null
 fi
-ROUTER_TAG=$ROUTER_TAG envsubst '${ROUTER_TAG}' < k8s/router/router.yaml | kubectl apply -f - >/dev/null
-kubectl -n serving rollout status deploy/router --timeout=180s >/dev/null
-
-step "NetworkPolicy (serving: 들어오는 트래픽 기본 차단, 라우터 나가는 트래픽 제한)"
-kubectl apply -f k8s/security/networkpolicy.yaml >/dev/null
-
-step "Ingress (ALB, 내 IP만) + readiness gate"
-# readiness gate는 파드가 생길 때 웹훅이 넣는데, 그때 TargetGroupBinding이 있어야 함 → Ingress 뒤 라우터 재시작
-kubectl label namespace serving elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
-MY_IP=$(curl -s https://checkip.amazonaws.com) envsubst '${MY_IP}' < k8s/router/ingress.yaml | kubectl apply -f - >/dev/null
+MY_IP=$(curl -s https://checkip.amazonaws.com | tr -d '\r\n')
+# --set-string: SHA가 숫자로만 되어 있어도 문자열로 취급
+"$HELM" upgrade --install router charts/router -n serving -f deploy/router.yaml \
+  --set-string image.tag="$ROUTER_TAG" --set-string ingress.inboundCidr="$MY_IP/32" >/dev/null
+# readiness gate는 파드가 생길 때 웹훅이 넣는데, 그때 TargetGroupBinding이 있어야 함 → 생긴 뒤 라우터 재시작
 until kubectl -n serving get targetgroupbindings --no-headers 2>/dev/null | grep -q router; do sleep 3; done
 kubectl -n serving rollout restart deploy/router >/dev/null
 kubectl -n serving rollout status deploy/router --timeout=300s >/dev/null
 echo "  ALB: http://$(kubectl -n serving get ingress router -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
+
+step "모델 (GPU 0대로)"
+"$HELM" upgrade --install sft30m  charts/model -n serving -f deploy/sft30m.yaml  --set autoscaling.paused=true >/dev/null
+"$HELM" upgrade --install gpt2-xl charts/model -n serving -f deploy/gpt2-xl.yaml --set replicas=0 >/dev/null
 
 step "완료"
 kubectl get pods -A --no-headers | awk '{print $1}' | sort | uniq -c

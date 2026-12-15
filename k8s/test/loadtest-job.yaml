@@ -4,13 +4,27 @@
 #   MODEL=skmbkang/tinystories-gpt2-30m-sft 또는 openai-community/gpt2-xl, SERVER_LABEL=eks-g4dn.xlarge 등
 # 7-2(EC2 c7i 클라이언트 → g4dn 서버, 같은 서브넷)와 비교해 Service(kube-proxy) 경로의 영향을 봄
 # 결과 요약은 로그(kubectl logs)로 회수
-# API 키: Secrets Manager → CSI 볼륨(SecretProviderClass router-api-keys, k8s/router/router.yaml) → 파일 → 환경 변수
-#   SA loadtest는 Pod Identity로 라우터와 같은 읽기 역할 (infra/eks/secrets.tf)
+# API 키: Secrets Manager llm-platform/loadtest-api-key(이 Job 전용 키 원문) → CSI 볼륨 → 파일 → 환경 변수
+#   라우터 비밀에는 해시만 있어 쓸 수 없음. SA loadtest는 이 비밀 하나만 읽는 역할 (infra/eks/secrets.tf)
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: loadtest
   namespace: serving
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: loadtest-api-key
+  namespace: serving
+spec:
+  provider: aws
+  parameters:
+    usePodIdentity: "true"
+    objects: |
+      - objectName: "llm-platform/loadtest-api-key"
+        objectType: "secretsmanager"
+        objectAlias: "api-key"
 ---
 apiVersion: batch/v1
 kind: Job
@@ -22,7 +36,7 @@ spec:
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
-      labels: { app: loadtest }   # NetworkPolicy가 vLLM 직접 접근을 허용하는 기준 (k8s/security/networkpolicy.yaml)
+      labels: { app: loadtest }   # NetworkPolicy가 vLLM 직접 접근을 허용하는 기준 (charts/router/templates/networkpolicy.yaml)
     spec:
       restartPolicy: Never
       serviceAccountName: loadtest
@@ -36,12 +50,12 @@ spec:
         - name: client
           image: 547476790396.dkr.ecr.us-east-1.amazonaws.com/loadtest-client:${CLIENT_TAG}
           # 키 파일 → LLM_API_KEY (이미지 변경 없이). 라우터 경유 시에만 쓰임 (Service 직접이면 무시됨)
-          command: ["sh", "-c", 'LLM_API_KEY=$(head -n1 /etc/router/api-keys) exec python loadtest/vllm_client.py "$@"', "--"]
+          command: ["sh", "-c", 'LLM_API_KEY=$(head -n1 /etc/loadtest/api-key) exec python loadtest/vllm_client.py "$@"', "--"]
           args: ["--base", "${BASE}", "--model", "${MODEL}",
                  "--mode", "closed", "--concurrency", "${N}", "--procs", "${PROCS}",
                  "--measure-s", "${MEASURE_S}", "--server-label", "${SERVER_LABEL}", "--no-save"]
           volumeMounts:
-            - { name: api-keys, mountPath: /etc/router, readOnly: true }
+            - { name: api-keys, mountPath: /etc/loadtest, readOnly: true }
           resources:
             requests: { cpu: 500m, memory: 512Mi }   # 예약량(스케줄링 기준). limit이 없어 실제로는 더 씀. 시스템 노드 여유가 1코어 미만이라 낮춤
       volumes:
@@ -49,4 +63,4 @@ spec:
           csi:
             driver: secrets-store.csi.k8s.io
             readOnly: true
-            volumeAttributes: { secretProviderClass: router-api-keys }
+            volumeAttributes: { secretProviderClass: loadtest-api-key }

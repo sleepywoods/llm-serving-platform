@@ -1,0 +1,95 @@
+{{- $v := .Values }}
+{{- if lt (int $v.shutdown.gracePeriodSeconds) (add $v.shutdown.preStopSeconds $v.shutdown.vllmTimeoutSeconds | int) }}
+{{- fail "shutdown.gracePeriodSeconds는 preStopSeconds + vllmTimeoutSeconds 이상이어야 함 (아니면 진행 중 요청이 SIGKILL로 끊김)" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels: { app: {{ .Release.Name }} }
+spec:
+  {{- if not $v.autoscaling.enabled }}
+  replicas: {{ $v.replicas }}
+  {{- else if $v.autoscaling.paused }}
+  replicas: 0
+  {{- end }}{{/* KEDA가 관리할 때는 replicas를 쓰지 않음: 쓰면 배포할 때마다 KEDA가 늘린 대수를 되돌림 */}}
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+  strategy:
+    # GPU 1개 = 파드 1개. 업데이트 때 새 파드용 GPU 노드가 하나 더 생김 (할당량 16 vCPU = 4대 중 1대는 교체용)
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+        role: vllm        # NetworkPolicy·PodMonitor가 찾는 공통 라벨 (모델 이름 목록을 관리하지 않기 위함)
+    spec:
+      {{- if $v.model.s3Uri }}
+      serviceAccountName: model-reader    # Pod Identity: S3 models/* 읽기만 (infra/eks/models.tf)
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $v.shutdown.gracePeriodSeconds }}
+      {{- with $v.instanceType }}
+      nodeSelector:
+        node.kubernetes.io/instance-type: {{ . }}
+      {{- end }}
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      containers:
+        - name: vllm
+          image: {{ $v.image.repository }}:{{ $v.image.tag }}
+          args:
+            - {{ $v.model.s3Uri | default $v.model.id }}
+            {{- if $v.model.s3Uri }}
+            - --served-model-name={{ $v.model.id }}
+            - --load-format=runai_streamer
+            {{- end }}
+            - --port=8000
+            - --dtype={{ $v.vllm.dtype }}
+            - --max-model-len={{ $v.vllm.maxModelLen }}
+            - --no-enable-prefix-caching
+            - --shutdown-timeout={{ $v.shutdown.vllmTimeoutSeconds }}
+            - --max-num-seqs={{ $v.vllm.maxNumSeqs }}
+            {{- range $v.vllm.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8000 }
+          env:
+            - { name: VLLM_NO_USAGE_STATS, value: "1" }    # vLLM 사용 통계를 외부(vLLM 프로젝트)로 보내지 않음
+            {{- if $v.model.s3Uri }}
+            - { name: HF_HUB_OFFLINE, value: "1" }    # 서빙 중 HF Hub에 접속하지 않음
+            - { name: AWS_REGION, value: us-east-1 }
+            {{- else }}
+            - { name: HF_HOME, value: /cache/huggingface }
+            {{- end }}
+          resources:
+            requests: { cpu: {{ $v.resources.cpu | quote }}, memory: {{ $v.resources.memory }}, nvidia.com/gpu: 1 }
+            limits: { memory: {{ $v.resources.memoryLimit }}, nvidia.com/gpu: 1 }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: {{ div $v.startupMaxSeconds 5 }}
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:    # 일시적 지연에 재시작하지 않게 넉넉히
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: { seconds: {{ $v.shutdown.preStopSeconds }} }
+          volumeMounts:
+            {{- if not $v.model.s3Uri }}
+            - { name: cache, mountPath: /cache }
+            {{- end }}
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        {{- if not $v.model.s3Uri }}
+        - name: cache
+          emptyDir: { sizeLimit: {{ $v.resources.cacheSizeLimit }} }
+        {{- end }}
+        - name: shm    # docker --ipc=host 대신: PyTorch 프로세스 간 공유 메모리
+          emptyDir: { medium: Memory, sizeLimit: 2Gi }

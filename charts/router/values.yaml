@@ -1,0 +1,20 @@
+image:
+  repository: 547476790396.dkr.ecr.us-east-1.amazonaws.com/router
+  tag: ""           # (필수) git SHA. 배포할 때 --set image.tag 또는 deploy/router.yaml
+
+replicas: 1         # 2 이상이면 라우터끼리 진행 중 요청 수를 모름 → 상한 값은 라우터 수로 나눠야 함 (E13)
+
+# 모델 이름 → 모델 릴리스 이름. 새 모델을 추가할 때 여기에도 한 줄 (공개할 모델을 사람이 정하는 지점)
+models: {}
+
+resolveIntervalSeconds: 5
+
+# 동시 요청 상한 (0 = 끔). 라우터 파드마다 따로 세므로 replicas로 나눈 값을 넣어야 함
+maxInflightPerBackend: 0    # vLLM 파드 1대당. 켜면 과부하 때 TTFT p50 1,015 → 116 ms (E13). KEDA threshold보다 커야 확장이 막히지 않음
+maxInflightPerKey: 0        # API 키 1개가 모델 1개에. 키 파일의 max_inflight가 우선 (급증한 사용자가 남의 몫까지 쓰지 않게)
+
+ingress:
+  enabled: true
+  inboundCidr: ""   # (필수) HTTPS가 없어 키가 평문으로 오가므로 허용할 IP만 (예: 1.2.3.4/32). 배포할 때 --set
+
+albSubnetCidrs: [10.0.0.0/24, 10.0.1.0/24, 10.0.2.0/24]   # 퍼블릭 서브넷. ALB가 파드 IP로 직접 보냄
