@@ -15,10 +15,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import hmac
 import json
+import logging
 import os
 import random
+import re
 import socket
 import time
 from dataclasses import dataclass, field
@@ -33,7 +34,7 @@ VERSION = os.environ.get("ROUTER_VERSION", "dev")
 # ---- 설정 (환경 변수) ----
 # MODELS: JSON {"모델 이름": "헤드리스 서비스 주소:포트"}
 MODELS: dict[str, str] = json.loads(os.environ.get("ROUTER_MODELS", "{}"))
-API_KEYS_FILE = os.environ.get("ROUTER_API_KEYS_FILE", "/etc/router/api-keys")  # Secret 마운트, 한 줄에 키 하나
+API_KEYS_FILE = os.environ.get("ROUTER_API_KEYS_FILE", "/etc/router/api-keys")  # 비밀 마운트. 키 원문이 아니라 해시 (load_keys)
 AUTH_DISABLED = os.environ.get("ROUTER_AUTH_DISABLED", "") == "1"                  # 로컬 테스트용
 RESOLVE_INTERVAL_S = float(os.environ.get("ROUTER_RESOLVE_INTERVAL_S", "5"))
 MAX_TOKENS_LIMIT = int(os.environ.get("ROUTER_MAX_TOKENS", "512"))
@@ -42,6 +43,9 @@ RATE_PER_KEY = float(os.environ.get("ROUTER_RATE_PER_KEY", "1000"))
 BURST_PER_KEY = float(os.environ.get("ROUTER_BURST_PER_KEY", "2000"))
 # 과부하 보호: 백엔드 파드 1개당 라우터가 동시에 보낼 최대 요청 수. 0 = 끔 (E13에서 켜고 비교)
 MAX_INFLIGHT_PER_BACKEND = int(os.environ.get("ROUTER_MAX_INFLIGHT_PER_BACKEND", "0"))
+# 공정성: 키 하나가 모델 하나에 동시에 보낼 수 있는 요청 수. 0 = 끔. 키 파일의 max_inflight가 있으면 그 값이 우선
+#   E13: 파드 상한만 있으면 급증한 사용자 때문에 얌전한 사용자도 17.7% 거절됨. 이 값도 라우터 파드마다 따로 셈
+MAX_INFLIGHT_PER_KEY = int(os.environ.get("ROUTER_MAX_INFLIGHT_PER_KEY", "0"))
 # 스트리밍 응답에서 다음 조각을 기다리는 최대 시간(초). 첫 토큰 대기(대기열 포함)보다 충분히 길어야 함: E13 과부하 때 첫 토큰 최대 약 1.3 s
 STREAM_READ_TIMEOUT_S = float(os.environ.get("ROUTER_STREAM_READ_TIMEOUT_S", "30"))
 TOTAL_TIMEOUT_S = 300
@@ -56,6 +60,7 @@ DUR = Histogram("router_request_duration_seconds", "요청 전체 시간(스트�
 TTFB = Histogram("router_time_to_first_byte_seconds", "첫 바이트까지(≈ TTFT + 라우터 지연)", ["model"],
                  buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5))
 INFLIGHT = Gauge("router_inflight_requests", "백엔드별 진행 중 요청", ["model", "backend"])
+KEY_INFLIGHT = Gauge("router_key_inflight_requests", "API 키별 진행 중 요청", ["model", "key"])
 BACKENDS = Gauge("router_backends", "모델별 Ready 백엔드 수", ["model"])
 REJECTED = Counter("router_rejected_total", "거절한 요청", ["model", "reason"])
 UPSTREAM_ERR = Counter("router_upstream_errors_total", "백엔드 연결 실패·응답 중단", ["model"])
@@ -109,32 +114,50 @@ for name, addr in MODELS.items():
     h, p = addr.rsplit(":", 1)
     POOLS[name] = Pool(h, int(p))
 BUCKETS: dict[str, TokenBucket] = {}
-KEYS: dict[str, str] = {}  # 키 → 지표용 식별자(해시 앞 8자, 키 자체는 지표·로그에 남기지 않음)
+
+
+@dataclass(frozen=True)
+class ApiKey:
+    name: str            # 지표·요청량 제한의 단위 (비밀 아님)
+    max_inflight: int    # 모델당 동시 요청 상한, 0 = 없음
+
+
+KEYS: dict[str, ApiKey] = {}                     # 키의 SHA-256 → 정보. 키 원문은 메모리에도 없음
+KEY_USE: dict[tuple[str, str], int] = {}         # (키 이름, 모델) → 진행 중 요청 수
+KEY_LINE = re.compile(r"([a-z0-9][a-z0-9-]{0,30}) sha256:([0-9a-f]{64})(?: max_inflight=(\d+))?")
+log = logging.getLogger("uvicorn.error")
 
 
 def load_keys() -> None:
+    """한 줄 = "<이름> sha256:<해시> [max_inflight=N]" (router/make_key.py가 만듦).
+    비밀 저장소나 파드 파일이 새도 해시로는 API를 호출할 수 없다. 형식이 틀린 줄은 무시(= 그 키는 거절)하고 줄 번호만 남긴다:
+    옛 형식이면 그 줄이 키 원문이므로 내용을 로그에 찍으면 안 됨."""
     KEYS.clear()
     try:
         with open(API_KEYS_FILE, encoding="utf-8") as f:
-            for line in f:
-                k = line.strip()
-                if k and not k.startswith("#"):
-                    KEYS[k] = hashlib.sha256(k.encode()).hexdigest()[:8]
+            for n, line in enumerate(f, 1):
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                m = KEY_LINE.fullmatch(line)
+                if m is None:
+                    log.error("api key file line %d: bad format, ignored", n)
+                    continue
+                KEYS[m[2]] = ApiKey(m[1], int(m[3]) if m[3] is not None else MAX_INFLIGHT_PER_KEY)
     except FileNotFoundError:
         pass
+    if not KEYS and not AUTH_DISABLED:
+        log.error("no valid api key loaded: every request will get 401")
 
 
-def check_key(auth: str | None) -> str | None:
-    """Authorization: Bearer <키> → 키 식별자. 틀리면 None. 비교는 상수 시간(타이밍 공격 방지)."""
+def check_key(auth: str | None) -> ApiKey | None:
+    """Authorization: Bearer <키> → 키 정보. 틀리면 None.
+    해시로 사전을 찾으므로 응답 시간으로 키를 한 글자씩 알아낼 수 없음(입력이 조금만 달라도 해시가 전부 달라짐)."""
     if AUTH_DISABLED:
-        return "noauth"
+        return ApiKey("noauth", MAX_INFLIGHT_PER_KEY)
     if not auth or not auth.startswith("Bearer "):
         return None
-    given = auth[7:].strip()
-    for k, kid in KEYS.items():
-        if hmac.compare_digest(given, k):
-            return kid
-    return None
+    return KEYS.get(hashlib.sha256(auth[7:].strip().encode()).hexdigest())
 
 
 def make_socket(addr_info) -> socket.socket:
@@ -242,8 +265,11 @@ class Lease:
     이전에는 예상한 예외에서만 inflight를 줄여, 그 밖의 예외가 나면 영원히 남았음(E11 crash: 6개 누수)
     → least outstanding 분배와 과부하 상한이 틀어짐."""
 
-    def __init__(self, pool: Pool, model: str, backend: str):
+    def __init__(self, pool: Pool, model: str, backend: str, key: str):
         self.pool, self.backend = pool, backend
+        self.use, self.key_gauge = (key, model), KEY_INFLIGHT.labels(model, key)
+        KEY_USE[self.use] = KEY_USE.get(self.use, 0) + 1
+        self.key_gauge.inc()
         self.gauge, self.open = INFLIGHT.labels(model, backend), True
         pool.inflight[backend] = pool.inflight.get(backend, 0) + 1
         self.gauge.inc()
@@ -253,6 +279,8 @@ class Lease:
             self.open = False
             self.pool.inflight[self.backend] -= 1
             self.gauge.dec()
+            KEY_USE[self.use] -= 1
+            self.key_gauge.dec()
 
 
 class ProxyResponse(StreamingResponse):
@@ -273,8 +301,8 @@ class ProxyResponse(StreamingResponse):
 @app.post("/v1/completions")
 @app.post("/v1/chat/completions")
 async def proxy(request: Request):
-    kid = check_key(request.headers.get("authorization"))
-    if kid is None:
+    key = check_key(request.headers.get("authorization"))
+    if key is None:
         return _reject("-", "auth", 401, "invalid api key")
 
     try:
@@ -289,11 +317,15 @@ async def proxy(request: Request):
     if not isinstance(mt, int) or not 1 <= mt <= MAX_TOKENS_LIMIT:
         return _reject(model, "max_tokens", 422, f"max_tokens must be 1..{MAX_TOKENS_LIMIT}")
 
-    bucket = BUCKETS.setdefault(kid, TokenBucket(RATE_PER_KEY, BURST_PER_KEY))
+    bucket = BUCKETS.setdefault(key.name, TokenBucket(RATE_PER_KEY, BURST_PER_KEY))
     if not bucket.take():
         return _reject(model, "rate_limit", 429, "rate limit exceeded", {"Retry-After": "1"})
     if not pool.backends:
         return _reject(model, "no_backend", 503, "no ready backend", {"Retry-After": "5"})
+    # 검사부터 자리 잡기(Lease)까지 await가 없어 다른 요청이 끼어들지 못함 → 상한을 넘지 않음
+    # 키별 상한을 먼저 봄: 급증한 사용자가 자기 몫에서 걸려야 모델 전체 상한까지 차지하지 않음
+    if key.max_inflight and KEY_USE.get((key.name, model), 0) >= key.max_inflight:
+        return _reject(model, "key_overload", 429, "too many concurrent requests for this api key", {"Retry-After": "1"})
     if pool.capacity_full():
         return _reject(model, "overload", 429, "model is at capacity", {"Retry-After": "1"})
 
@@ -313,7 +345,7 @@ async def proxy(request: Request):
         if backend is None:
             return fail(502, "all backends failed")
         tried.add(backend)
-        lease = Lease(pool, model, backend)
+        lease = Lease(pool, model, backend, key.name)
         try:
             upstream = await CLIENT.post(f"http://{backend}{path}", json=body, timeout=timeout)
             break

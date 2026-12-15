@@ -3,6 +3,7 @@
     python -m pytest router/test_app.py -q
 """
 import asyncio
+import hashlib
 import json
 import os
 import socket
@@ -85,7 +86,8 @@ def router_url(tmp_path_factory):
     up = free_port()
     serve(fake, up)
     keys = tmp_path_factory.mktemp("k") / "api-keys"
-    keys.write_text("# comment\ntest-key-1\n", encoding="utf-8")
+    h = lambda k: "sha256:" + hashlib.sha256(k.encode()).hexdigest()
+    keys.write_text(f"# comment\nt1 {h('test-key-1')}\nheavy {h('test-key-2')} max_inflight=3\nold-plain-key\n", encoding="utf-8")
     os.environ.update({
         # m0: 해석되지 않는 주소 = 0대로 줄인 모델(헤드리스 Service DNS가 NXDOMAIN)
         "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}", "m0": "scaled-to-zero.invalid:8000",
@@ -219,3 +221,34 @@ def test_client_leaves_early(router_url):
         next(r.iter_bytes())
     time.sleep(1)
     assert sum(mod.POOLS["m1"].inflight.values()) == 0
+
+
+def test_keys_are_hashed(router_url):
+    """파일에는 해시만 있고, 해시 자체나 옛 형식(원문 줄)으로는 통과하지 못함"""
+    url, mod = router_url
+    get = lambda k: httpx.get(f"{url}/v1/models", headers={"Authorization": f"Bearer {k}"}).status_code
+    assert get("test-key-1") == 200 and get("test-key-2") == 200
+    digest = hashlib.sha256(b"test-key-1").hexdigest()
+    assert get(digest) == get(f"sha256:{digest}") == get("old-plain-key") == 401
+    assert "test-key-1" not in repr(mod.KEYS)
+
+
+def test_key_cap_is_per_key(router_url):
+    """heavy(상한 3)가 5개를 열면 2개는 429, 그동안 다른 키는 영향 없음. 끝나면 자리가 돌아옴 (E13 공정성)"""
+    url, mod = router_url
+    mod.BUCKETS.clear()
+    heavy = {"Authorization": "Bearer test-key-2"}
+    body = {"model": "m1", "max_tokens": 100, "stream": True}
+
+    async def run():
+        async with httpx.AsyncClient(timeout=10) as c:
+            hs = [asyncio.create_task(c.post(f"{url}/v1/completions", headers=heavy, json=body)) for _ in range(5)]
+            await asyncio.sleep(0.4)
+            other = await c.post(f"{url}/v1/completions", headers=H, json={"model": "m1", "max_tokens": 1})
+            return [r.status_code for r in await asyncio.gather(*hs)], other.status_code
+
+    codes, other = asyncio.run(run())
+    assert sorted(codes) == [200, 200, 200, 429, 429] and other == 200
+    time.sleep(0.3)
+    assert mod.KEY_USE[("heavy", "m1")] == 0
+    assert 'reason="key_overload"} 2.0' in httpx.get(f"{url}/metrics").text
