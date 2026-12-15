@@ -58,7 +58,7 @@ jobs:
                   bad.append(f"{model_id}: {f} 없음")
               elif yaml.safe_load(f.read_text(encoding="utf-8"))["model"]["id"] != model_id:
                   bad.append(f"{f}: model.id가 라우터의 {model_id}와 다름")
-          sys.exit("\n".join(bad))
+          sys.exit("\n".join(bad) or 0)   # 빈 문자열도 실패로 끝나므로 0으로
           PY
 
   terraform:
