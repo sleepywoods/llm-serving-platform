@@ -1,0 +1,20 @@
+# Argo CD 컨트롤러의 쓰기 권한: serving 네임스페이스에서, 우리 차트가 만드는 종류만
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: argocd-deployer, namespace: serving }
+rules:
+  - { apiGroups: [""], resources: [services, serviceaccounts], verbs: [create, update, patch, delete] }
+  - { apiGroups: [""], resources: [events], verbs: [create, patch] }
+  - { apiGroups: [apps], resources: [deployments], verbs: [create, update, patch, delete] }
+  - { apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [create, update, patch, delete] }
+  - { apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [create, update, patch, delete] }
+  - { apiGroups: [keda.sh], resources: [scaledobjects], verbs: [create, update, patch, delete] }
+  - { apiGroups: [monitoring.coreos.com], resources: [podmonitors], verbs: [create, update, patch, delete] }
+  - { apiGroups: [secrets-store.csi.x-k8s.io], resources: [secretproviderclasses], verbs: [create, update, patch, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: argocd-deployer, namespace: serving }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: argocd-deployer }
+subjects:
+  - { kind: ServiceAccount, name: argocd-application-controller, namespace: argocd }

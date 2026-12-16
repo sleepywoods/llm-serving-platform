@@ -146,47 +146,27 @@ jobs:
           echo "\`$IMAGE:$TAG\` $(echo "$counts" | jq -c .)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(echo "$counts" | jq '.CRITICAL // 0')" -eq 0
 
-  # E20 Push 방식: Actions가 밖에서 클러스터에 들어와 배포. Argo CD로 바꾸면 이 작업을 지움
-  deploy:
+  # GitOps: Actions는 클러스터에 접속하지 않음. 새 이미지 태그를 Git에 적으면 클러스터 안의 Argo CD가 가져감
+  #   AWS 권한 없음(id-token 없음), 대신 이 작업에만 저장소 쓰기 권한
+  #   무한 루프 없음: 기본 GITHUB_TOKEN으로 한 push는 새 워크플로를 시작하지 않음 (GitHub 동작)
+  bump:
     needs: [build]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
-      contents: read
-      id-token: write
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with: { version: v4.3.3 }
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: arn:aws:iam::547476790396:role/llm-platform-github-deploy
-          aws-region: us-east-1
-      - run: aws eks update-kubeconfig --region us-east-1 --name llm-platform > /dev/null
-      - name: 배포 역할이 serving 밖에서는 아무것도 못 하는지
+        with: { ref: main, fetch-depth: 0 }   # push해야 하므로 자격 증명을 남김
+      - name: deploy/router.yaml의 이미지 태그 갱신
         run: |
-          check() { # <기대값> <kubectl auth can-i 인자...>
-            local want=$1 got; shift
-            got=$(kubectl auth can-i "$@" 2>/dev/null || true)
-            echo "can-i $* → $got"
-            test "$got" = "$want"
-          }
-          check yes patch deployments.apps -n serving
-          check yes patch scaledobjects.keda.sh -n serving
-          check no  patch deployments.apps -n kube-system
-          check no  get secrets -n monitoring
-          check no  patch nodepools.karpenter.sh
-      - name: helm upgrade
-        run: |
-          # --reset-values: Git의 값만 씀. --reset-then-reuse-values로 했더니 git revert로 지운 값이 이전 릴리스에서 되살아나 롤백되지 않았음
-          # --force-conflicts: 누가 kubectl로 바꾼 필드도 Git 값으로 덮어씀. 없으면 그 필드 하나 때문에 배포와 롤백이 모두 실패
-          # 허용 IP만 예외: 공개 저장소에 둘 수 없어 지난 릴리스에서 읽고 로그에서는 가림
-          tag=$(git log -1 --format=%H -- router/app.py router/requirements.txt router/Dockerfile)
-          cidr=$(helm get values router -n serving -o json | jq -er .ingress.inboundCidr)
-          echo "::add-mask::$cidr"
-          up() { helm upgrade "$1" "$2" -n serving -f "deploy/$1.yaml" --reset-values --force-conflicts --rollback-on-failure --timeout 8m "${@:3}" > /dev/null; echo "$1 배포 완료"; }
-          up router  charts/router --set-string image.tag="${tag::12}" --set-string ingress.inboundCidr="$cidr"
-          up sft30m  charts/model
-          up gpt2-xl charts/model
+          # 이 실행이 빌드한 커밋 기준 (그 사이 main에 새 커밋이 왔어도 아직 없는 이미지를 적지 않음)
+          tag=$(git log -1 --format=%H "$GITHUB_SHA" -- router/app.py router/requirements.txt router/Dockerfile)
+          sed -i -E "s/^(  tag: )\"[0-9a-f]+\"/\1\"${tag::12}\"/" deploy/router.yaml
+          grep -q "^  tag: \"${tag::12}\"" deploy/router.yaml   # 형식이 바뀌어 못 고쳤으면 실패
+          if git diff --quiet; then echo "태그 그대로 (${tag::12})"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: router ${tag::12}"
+          git push

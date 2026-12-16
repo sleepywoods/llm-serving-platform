@@ -1,0 +1,44 @@
+# Argo CD 3.6.6 (차트 10.20.12): 클러스터 안에서 Git을 읽어 와 Git과 같은 상태로 유지 (E20)
+# 쓰지 않는 구성은 끔: SSO(dex), 알림, ApplicationSet. UI는 외부 공개 없이 port-forward로만
+crds: { install: true, keep: false }
+dex: { enabled: false }
+notifications: { enabled: false }
+applicationSet: { replicas: 0 }
+global:
+  networkPolicy: { create: true }
+configs:
+  cm:
+    # 외부에서 webhook을 받을 수 없으므로(공개하지 않음) 주기적으로 Git을 확인. 기본 120 s + 최대 60 s → 60 s 고정
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 0s
+    # 우리가 배포하는 종류만 추적. 기본은 Secret을 포함한 모든 종류를 감시
+    resource.inclusions: |
+      - { apiGroups: [""], kinds: [Service, ServiceAccount, Pod, Endpoints], clusters: ["*"] }
+      - { apiGroups: [apps], kinds: [Deployment, ReplicaSet], clusters: ["*"] }
+      - { apiGroups: [policy], kinds: [PodDisruptionBudget], clusters: ["*"] }
+      - { apiGroups: [networking.k8s.io], kinds: [Ingress, NetworkPolicy], clusters: ["*"] }
+      - { apiGroups: [keda.sh], kinds: [ScaledObject], clusters: ["*"] }
+      - { apiGroups: [monitoring.coreos.com], kinds: [PodMonitor], clusters: ["*"] }
+      - { apiGroups: [secrets-store.csi.x-k8s.io], kinds: [SecretProviderClass], clusters: ["*"] }
+  params:
+    server.insecure: true    # TLS 없이 ClusterIP + port-forward(터널 자체가 암호화됨)로만 접속
+# 차트 기본값은 컨트롤러에 클러스터 전체 모든 권한(*)을 줌 → 위 종류 읽기만. 쓰기는 rbac.yaml에서 serving 안으로 한정
+controller:
+  clusterRoleRules:
+    enabled: true
+    rules: &read
+      - { apiGroups: [""], resources: [services, serviceaccounts, pods, endpoints, namespaces], verbs: [get, list, watch] }
+      - { apiGroups: [apps], resources: [deployments, replicasets], verbs: [get, list, watch] }
+      - { apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list, watch] }
+      - { apiGroups: [networking.k8s.io], resources: [ingresses, networkpolicies], verbs: [get, list, watch] }
+      - { apiGroups: [keda.sh], resources: [scaledobjects], verbs: [get, list, watch] }
+      - { apiGroups: [monitoring.coreos.com], resources: [podmonitors], verbs: [get, list, watch] }
+      - { apiGroups: [secrets-store.csi.x-k8s.io], resources: [secretproviderclasses], verbs: [get, list, watch] }
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 768Mi } }
+server:
+  clusterRoleRules: { enabled: true, rules: *read }
+  resources: { requests: { cpu: 25m, memory: 96Mi }, limits: { memory: 256Mi } }
+repoServer:
+  resources: { requests: { cpu: 25m, memory: 128Mi }, limits: { memory: 512Mi } }
+redis:
+  resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { memory: 128Mi } }
