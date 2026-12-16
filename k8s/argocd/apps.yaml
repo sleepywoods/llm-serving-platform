@@ -16,7 +16,7 @@ spec:
   destination: { server: https://kubernetes.default.svc, namespace: serving }
   source:
     repoURL: https://github.com/sleepywoods/llm-serving-platform.git
-    targetRevision: main
+    targetRevision: release   # CI를 통과한 커밋만
     path: charts/router
     helm:
       valueFiles: [../../deploy/router.yaml]
@@ -33,7 +33,7 @@ spec:
   destination: { server: https://kubernetes.default.svc, namespace: serving }
   source:
     repoURL: https://github.com/sleepywoods/llm-serving-platform.git
-    targetRevision: main
+    targetRevision: release   # CI를 통과한 커밋만
     path: charts/model
     helm: { valueFiles: [../../deploy/sft30m.yaml] }
   syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [ServerSideApply=true] }
@@ -46,7 +46,7 @@ spec:
   destination: { server: https://kubernetes.default.svc, namespace: serving }
   source:
     repoURL: https://github.com/sleepywoods/llm-serving-platform.git
-    targetRevision: main
+    targetRevision: release   # CI를 통과한 커밋만
     path: charts/model
     helm: { valueFiles: [../../deploy/gpt2-xl.yaml] }
   syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [ServerSideApply=true] }

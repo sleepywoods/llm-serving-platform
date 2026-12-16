@@ -146,7 +146,8 @@ jobs:
           echo "\`$IMAGE:$TAG\` $(echo "$counts" | jq -c .)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(echo "$counts" | jq '.CRITICAL // 0')" -eq 0
 
-  # GitOps: Actions는 클러스터에 접속하지 않음. 새 이미지 태그를 Git에 적으면 클러스터 안의 Argo CD가 가져감
+  # GitOps: Actions는 클러스터에 접속하지 않음. 새 이미지 태그를 Git에 적고 release 브랜치를 옮기면 클러스터 안의 Argo CD가 가져감
+  #   Argo CD는 main이 아니라 release를 봄 = 위 검사를 모두 통과한 커밋만 배포 (E15: main을 볼 때 CI가 실패한 오타가 그대로 배포돼 장애)
   #   AWS 권한 없음(id-token 없음), 대신 이 작업에만 저장소 쓰기 권한
   #   무한 루프 없음: 기본 GITHUB_TOKEN으로 한 push는 새 워크플로를 시작하지 않음 (GitHub 동작)
   bump:
@@ -158,15 +159,17 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: main, fetch-depth: 0 }   # push해야 하므로 자격 증명을 남김
-      - name: deploy/router.yaml의 이미지 태그 갱신
+        with: { fetch-depth: 0 }   # 검사한 그 커밋. push해야 하므로 자격 증명을 남김
+      - name: deploy/router.yaml의 이미지 태그 갱신 → release로 승격
         run: |
           # 이 실행이 빌드한 커밋 기준 (그 사이 main에 새 커밋이 왔어도 아직 없는 이미지를 적지 않음)
           tag=$(git log -1 --format=%H "$GITHUB_SHA" -- router/app.py router/requirements.txt router/Dockerfile)
           sed -i -E "s/^(  tag: )\"[0-9a-f]+\"/\1\"${tag::12}\"/" deploy/router.yaml
           grep -q "^  tag: \"${tag::12}\"" deploy/router.yaml   # 형식이 바뀌어 못 고쳤으면 실패
-          if git diff --quiet; then echo "태그 그대로 (${tag::12})"; exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "deploy: router ${tag::12}"
-          git push
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "deploy: router ${tag::12}"
+            git push origin HEAD:main   # 그 사이 main이 앞서갔으면 실패 → 다음 실행이 처리
+          fi
+          git push origin HEAD:refs/heads/release

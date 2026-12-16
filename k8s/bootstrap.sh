@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 클러스터 안 구성 요소를 한 번에 복원한다 (infra/eks terraform apply 직후, Git Bash, 저장소 루트에서)
 #   bash k8s/bootstrap.sh [API 키 해시 파일 경로]
-#   라우터·모델은 Argo CD가 Git(main)의 deploy/*.yaml대로 배포함 → 이미지 태그를 인자로 받지 않음. 로컬의 커밋하지 않은 변경은 반영되지 않음
+#   라우터·모델은 Argo CD가 Git(release)의 deploy/*.yaml대로 배포함 → 이미지 태그를 인자로 받지 않음. 로컬의 커밋하지 않은 변경은 반영되지 않음
 #   해시 파일(router/make_key.py가 출력한 줄들)을 주면 Secrets Manager(llm-platform/router-api-keys)에 새 버전으로 넣음. 이미 있으면 생략 가능
 # - GPU는 띄우지 않는다: Git의 값이 0대/일시정지인지 먼저 확인하고, 아니면 멈춤 (ALLOW_GPU=1이면 진행)
 # - 이미지 미러링은 하지 않는다: ECR(infra/registry)은 destroy 대상이 아니라 이미 있음
@@ -9,10 +9,10 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 KEY_FILE=${1:-}
-git fetch -q origin main
+git fetch -q origin release
 if [ "${ALLOW_GPU:-0}" != 1 ]; then
-  git show origin/main:deploy/sft30m.yaml | grep -qE '^  paused: true' && git show origin/main:deploy/gpt2-xl.yaml | grep -qE '^replicas: 0' \
-    || { echo "Git(main)에서 모델이 켜져 있음 → 부트스트랩하면 GPU가 뜸. 의도했다면 ALLOW_GPU=1"; exit 1; }
+  git show origin/release:deploy/sft30m.yaml | grep -qE '^  paused: true' && git show origin/release:deploy/gpt2-xl.yaml | grep -qE '^replicas: 0' \
+    || { echo "Git(release)에서 모델이 켜져 있음 → 부트스트랩하면 GPU가 뜸. 의도했다면 ALLOW_GPU=1"; exit 1; }
 fi
 HELM=${HELM:-$(command -v helm || ls "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Helm.Helm_*/*/helm.exe | head -1)}
 T0=$(date +%s)

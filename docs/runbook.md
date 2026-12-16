@@ -11,8 +11,8 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 ```
 
 ## 조치는 Git으로 (Argo CD, 2026-12-16부터)
-- `serving`의 자원은 Argo CD가 Git(main)의 `deploy/*.yaml`과 같게 유지함. `kubectl scale`·`set env`·`edit`는 **몇 초 만에 되돌려짐** (Git에 적힌 필드일 때)
-- 값 바꾸기: `deploy/<이름>.yaml` 수정 → 커밋 → 푸시 (반영 약 1~2분). 되돌리기: `git revert <커밋>` → 푸시
+- `serving`의 자원은 Argo CD가 Git `release` 브랜치(main 중 CI를 통과한 커밋)의 `deploy/*.yaml`과 같게 유지함. `kubectl scale`·`set env`·`edit`는 **몇 초 만에 되돌려짐** (Git에 적힌 필드일 때)
+- 값 바꾸기: `deploy/<이름>.yaml` 수정 → 커밋 → 푸시 (CI 포함 약 3~4분). 되돌리기: `git revert <커밋>` → 푸시
 - 상태: `kubectl -n argocd get app` (Synced = Git과 같음, Healthy = 파드 정상). 마지막 배포 커밋: `kubectl -n argocd get app router -o jsonpath='{.status.sync.revision}'`
 - 급해서 손으로 고쳐야 하면 그 앱의 자동 맞춤을 먼저 끔: `kubectl -n argocd patch app router --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`. 끝나면 `k8s/argocd/apps.yaml`을 다시 적용해 켬 (꺼 둔 채 잊으면 이후 배포가 조용히 멈춤)
 
