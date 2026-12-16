@@ -7,6 +7,7 @@ vllm:
   maxNumSeqs: 128          # 측정한 N*
 autoscaling:
   enabled: true
+  paused: true            # 0대로 내려 둠 (확인 끝, GPU 요금 중지). 다시 켜려면 이 줄 삭제
   minReplicas: 1          # 예상 20 req/s ÷ (R* 42.7 × 0.75)
   maxReplicas: 3
   threshold: 96           # N*의 75%
