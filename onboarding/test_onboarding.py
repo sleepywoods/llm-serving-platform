@@ -96,3 +96,10 @@ def test_route_line_is_added_inside_models_block():
     from publish import add_route
     out = add_route("image:\n  tag: \"a\"\nmodels:\n  org/a: a\n# 주석\nreplicas: 1\n", "org/b", "b")
     assert out == "image:\n  tag: \"a\"\nmodels:\n  org/a: a\n  org/b: b\n# 주석\nreplicas: 1\n"
+
+
+def test_decide_outputs_skips_step_groups():
+    from publish import decide_outputs
+    nodes = {"g": {"type": "StepGroup", "displayName": "[2]"},
+             "d": {"type": "Pod", "templateName": "decide", "outputs": {"parameters": [{"name": "values", "value": "x"}]}}}
+    assert decide_outputs(nodes) == {"values": "x"}

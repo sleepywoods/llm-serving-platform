@@ -18,15 +18,23 @@ NAME = re.compile(r"[a-z][a-z0-9-]{1,30}")   # 쿠버네티스 이름이자 파�
 
 
 def sh(*cmd, cwd=None):
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    if r.returncode:
+        sys.exit(f"실패: {' '.join(cmd[:4])}\n{r.stderr}")
+    return r.stdout
+
+
+def decide_outputs(nodes):
+    """묶음(StepGroup) 노드에는 templateName이 없음 → get으로 찾음"""
+    node = next(n for n in nodes.values() if n.get("templateName") == "decide" and n["type"] == "Pod")
+    return {p["name"]: p["value"] for p in node["outputs"]["parameters"]}
 
 
 def workflow_outputs(name):
     wf = json.loads(sh("kubectl", "-n", "onboarding", "get", "workflow", name, "-o", "json"))
     if wf["status"]["phase"] != "Succeeded":
         sys.exit(f"워크플로가 성공 상태가 아님: {wf['status']['phase']}")
-    node = next(n for n in wf["status"]["nodes"].values() if n["templateName"] == "decide")
-    out = {p["name"]: p["value"] for p in node["outputs"]["parameters"]}
+    out = decide_outputs(wf["status"]["nodes"])
     return json.loads(out["decision"]), out["values"], out["report"]
 
 
@@ -42,19 +50,21 @@ def add_route(text, model_id, release):
     return "\n".join(lines) + "\n"
 
 
-def push(branch, files, message):
+def push(branch, files, message, trailer=None):
     sh("git", "fetch", "-q", "origin", "main")
     with tempfile.TemporaryDirectory() as d:
-        wt = str(Path(d) / "wt")
+        wt = (Path(d) / "wt").resolve().as_posix()
+        # 저장소가 exFAT(소유자 기록 없음)에 있으면 git이 새 worktree를 거부 → 방금 만든 이 폴더만, 이 명령에서만 허용
+        git = ("git", "-c", f"safe.directory={wt}")
         sh("git", "worktree", "add", "-q", "--detach", wt, "origin/main")
         try:
             for path, make in files.items():
                 f = Path(wt) / path
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(make(f), encoding="utf-8", newline="\n")
-                sh("git", "add", path, cwd=wt)
-            sh("git", "commit", "-q", "-m", message, cwd=wt)
-            sh("git", "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+                sh(*git, "add", path, cwd=wt)
+            sh(*git, "commit", "-q", "-m", message, *(["--trailer", trailer] if trailer else []), cwd=wt)
+            sh(*git, "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
         finally:
             sh("git", "worktree", "remove", "--force", wt)
     print(f"PR 만들기: {REPO}/compare/main...{branch}?expand=1")
@@ -64,6 +74,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("target")
     p.add_argument("--register", action="store_true")
+    p.add_argument("--trailer", help="커밋 메시지 끝에 붙일 줄 (예: Co-Authored-By: ...)")
     a = p.parse_args()
     if a.register:
         name = a.target
@@ -74,7 +85,7 @@ def main():
             sys.exit(f"{name}에 Ready 파드가 없음 → 등록하면 요청이 실패함")
         model = re.search(r"^  id: (\S+)", sh("git", "show", f"origin/main:deploy/{name}.yaml"), re.M).group(1)
         push(f"onboard/{name}-route", {"deploy/router.yaml": lambda f: add_route(f.read_text(encoding="utf-8"), model, name)},
-             f"onboard: route {model} to {name}")
+             f"onboard: route {model} to {name}", a.trailer)
         return
     decision, values, report = workflow_outputs(a.target)
     print(report)
@@ -87,7 +98,7 @@ def main():
         f"deploy/{name}.yaml": lambda _: values,
         f"docs/onboarding/{name}.md": lambda _: report,
         f"docs/onboarding/{name}.json": lambda _: json.dumps(decision, ensure_ascii=False, indent=1) + "\n",
-    }, f"onboard: {decision['request']['model']} on {decision['winner']} x{decision['replicas']}")
+    }, f"onboard: {decision['request']['model']} on {decision['winner']} x{decision['replicas']}", a.trailer)
 
 
 if __name__ == "__main__":
