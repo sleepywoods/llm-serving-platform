@@ -68,11 +68,12 @@ kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 
 ## 정리
 ```bash
+kubectl -n argocd delete applicationset models   # 가장 먼저: 남아 있으면 지운 모델 앱을 다시 만듦 (모델 앱도 함께 지워짐)
 kubectl -n argocd delete app --all     # 먼저: 남아 있으면 아래에서 지운 Ingress를 Argo CD가 몇 초 만에 되살림 (앱만 지워지고 자원은 남음)
 kubectl delete ingress --all -A      # ALB·보안 그룹은 LB Controller가 만든 것 → 컨트롤러가 살아 있을 때 지워야 함
 aws elbv2 describe-load-balancers --profile llm-platform --region us-east-1 --query 'LoadBalancers[].LoadBalancerName'   # 빈 목록 확인
 kubectl delete pod gpu-smoke --ignore-not-found
-kubectl delete nodepool gpu          # Karpenter가 만든 노드를 Karpenter가 지움 (destroy 전에 반드시)
+kubectl delete nodepool --all        # Karpenter가 만든 노드를 Karpenter가 지움 (destroy 전에 반드시)
 kubectl get nodeclaims               # 비었는지 확인
 # 그다음 infra/eks에서 terraform destroy
 ```
