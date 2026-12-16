@@ -6,7 +6,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "onboard/**"]   # onboard/*: 온보딩이 만든 배포 제안 (검사만, 빌드·승격은 main만)
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: bash router/run_tests.sh
+      - name: 온보딩 로직
+        run: python3 -m pip install -q --break-system-packages pytest==9.0.2 && python3 -m pytest -q onboarding
 
   charts:
     runs-on: ubuntu-24.04
@@ -92,7 +94,7 @@ jobs:
       matrix:
         include:
           - { image: router, context: router, dockerfile: router/Dockerfile, paths: "router/app.py router/requirements.txt router/Dockerfile" }
-          - { image: loadtest-client, context: ., dockerfile: loadtest/Dockerfile.client, paths: "loadtest/vllm_client.py loadtest/vllm_sweep.py loadtest/Dockerfile.client" }
+          - { image: loadtest-client, context: ., dockerfile: loadtest/Dockerfile.client, paths: "loadtest/vllm_client.py loadtest/vllm_sweep.py loadtest/Dockerfile.client onboarding/measure.py onboarding/decide.py onboarding/catalog.json" }
     env:
       AWS_REGION: us-east-1
       REGISTRY: 547476790396.dkr.ecr.us-east-1.amazonaws.com

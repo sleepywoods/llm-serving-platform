@@ -25,28 +25,32 @@ spec:
     automated: { prune: true, selfHeal: true }   # prune: Git에서 지운 자원 삭제, selfHeal: 손으로 바꾼 것 복구
     syncOptions: [ServerSideApply=true]
 ---
+# 모델: deploy/<이름>.yaml 파일 하나 = Application 하나. 파일이 release에 올라오면 자동으로 생기고, 지우면 모델도 내려감 (7-5)
+#   프로젝트·네임스페이스·차트는 여기에 고정 → Git의 값 파일로는 바꿀 수 없음
 apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata: { name: sft30m, namespace: argocd }
+kind: ApplicationSet
+metadata: { name: models, namespace: argocd }
 spec:
-  project: serving
-  destination: { server: https://kubernetes.default.svc, namespace: serving }
-  source:
-    repoURL: https://github.com/sleepywoods/llm-serving-platform.git
-    targetRevision: release   # CI를 통과한 커밋만
-    path: charts/model
-    helm: { valueFiles: [../../deploy/sft30m.yaml] }
-  syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [ServerSideApply=true] }
----
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata: { name: gpt2-xl, namespace: argocd }
-spec:
-  project: serving
-  destination: { server: https://kubernetes.default.svc, namespace: serving }
-  source:
-    repoURL: https://github.com/sleepywoods/llm-serving-platform.git
-    targetRevision: release   # CI를 통과한 커밋만
-    path: charts/model
-    helm: { valueFiles: [../../deploy/gpt2-xl.yaml] }
-  syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [ServerSideApply=true] }
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/sleepywoods/llm-serving-platform.git
+        revision: release
+        requeueAfterSeconds: 60
+        files:
+          - path: deploy/*.yaml
+          - { path: deploy/router.yaml, exclude: true }
+  template:
+    metadata:
+      name: '{{ trimSuffix ".yaml" .path.filename }}'
+      finalizers: [resources-finalizer.argocd.argoproj.io]   # Application이 지워지면 파드·Service도 지움 (GPU가 남지 않게)
+    spec:
+      project: serving
+      destination: { server: https://kubernetes.default.svc, namespace: serving }
+      source:
+        repoURL: https://github.com/sleepywoods/llm-serving-platform.git
+        targetRevision: release
+        path: charts/model
+        helm: { valueFiles: ['../../{{ .path.path }}/{{ .path.filename }}'] }
+      syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [ServerSideApply=true] }

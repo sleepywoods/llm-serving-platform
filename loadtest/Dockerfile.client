@@ -26,6 +26,8 @@ RUN pip install httpx==${HTTPX_VERSION}
 # 2층: 측정 코드 (자주 바뀜 → 마지막). 클라이언트에 필요한 두 파일만 복사
 WORKDIR /app
 COPY loadtest/vllm_client.py loadtest/vllm_sweep.py loadtest/
+# 7-5 온보딩: 측정(measure)과 결정(decide)도 같은 이미지 (외부 의존성 없음)
+COPY onboarding/measure.py onboarding/decide.py onboarding/catalog.json onboarding/
 
 # root가 아닌 사용자로 실행. 결과 디렉터리는 이 사용자가 쓸 수 있게 미리 만든다
 RUN useradd --create-home --uid 10001 bench \

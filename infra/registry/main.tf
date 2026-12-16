@@ -47,7 +47,8 @@ variable "account_id" {
 # mirror/* : 외부(Docker Hub 등) 이미지를 그대로 복사해 둔 것. 태그는 원본과 같게, 덮어쓰기 금지
 #   → 노드가 Docker Hub 대신 ECR에서 받음: 층(layer)은 S3 게이트웨이 엔드포인트로 (NAT 요금 없음)
 locals {
-  mirror_repos = ["mirror/vllm-openai"]
+  # onboarding-filter: CloudGPUFit 복사본이 들어 있어 CI가 아니라 로컬에서 빌드해 올림 (onboarding/filter/build.sh)
+  mirror_repos = ["mirror/vllm-openai", "onboarding-filter"]
 }
 
 resource "aws_ecr_repository" "mirror" {

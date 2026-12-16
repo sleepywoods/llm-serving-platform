@@ -11,8 +11,11 @@ export MSYS_NO_PATHCONV=1
 KEY_FILE=${1:-}
 git fetch -q origin release
 if [ "${ALLOW_GPU:-0}" != 1 ]; then
-  git show origin/release:deploy/sft30m.yaml | grep -qE '^  paused: true' && git show origin/release:deploy/gpt2-xl.yaml | grep -qE '^replicas: 0' \
-    || { echo "Git(release)에서 모델이 켜져 있음 → 부트스트랩하면 GPU가 뜸. 의도했다면 ALLOW_GPU=1"; exit 1; }
+  # 모델 값 파일 전부: 일시정지이거나 0대가 아니면 GPU가 뜸
+  for f in $(git ls-tree --name-only origin/release deploy/ | grep -v '^deploy/router.yaml$'); do
+    git show "origin/release:$f" | grep -qE '^  paused: true|^replicas: 0' \
+      || { echo "Git(release)에서 모델이 켜져 있음: $f → 부트스트랩하면 GPU가 뜸. 의도했다면 ALLOW_GPU=1"; exit 1; }
+  done
 fi
 HELM=${HELM:-$(command -v helm || ls "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Helm.Helm_*/*/helm.exe | head -1)}
 T0=$(date +%s)
@@ -78,6 +81,12 @@ step "Argo CD 3.6.6 (차트 10.20.12)"
 "$HELM" upgrade --install argocd argo/argo-cd --version 10.20.12 -n argocd --create-namespace \
   -f k8s/argocd/values.yaml --wait --timeout 5m >/dev/null
 kubectl apply -f k8s/argocd/rbac.yaml >/dev/null
+
+step "온보딩: Argo Workflows 4.1.7 (차트 2.0.22) + 측정용 노드풀 + 워크플로"
+kubectl apply -f k8s/onboarding/base.yaml >/dev/null
+"$HELM" upgrade --install argo-workflows argo/argo-workflows --version 2.0.22 -n onboarding \
+  -f k8s/onboarding/argo-values.yaml --wait >/dev/null
+kubectl apply -f k8s/onboarding/workflow.yaml >/dev/null
 
 step "라우터 + 모델 (Argo CD가 Git대로 배포)"
 if [ -n "$KEY_FILE" ]; then   # 값은 출력하지 않음

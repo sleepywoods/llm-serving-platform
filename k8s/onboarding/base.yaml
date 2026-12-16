@@ -1,0 +1,52 @@
+# 온보딩(측정) 전용 구역. serving과 분리: 측정하다 실패하거나 과부하가 걸려도 서비스 트래픽과 섞이지 않게
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: onboarding
+---
+# 들어오는 트래픽은 같은 네임스페이스(측정 클라이언트 → vLLM)와 Prometheus만
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: same-namespace-only, namespace: onboarding }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+---
+# 측정 vLLM이 나가는 곳: DNS + 인터넷 443(모델 다운로드) + 쿠버네티스 API(Argo 실행기가 결과 보고). VPC 안의 다른 파드로는 못 감
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: bench-vllm-egress, namespace: onboarding }
+spec:
+  podSelector: { matchLabels: { role: bench-vllm } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0 } }]   # API 서버의 사설 IP는 고정이 아니라 443 전체를 엶
+      ports: [{ port: 443, protocol: TCP }]
+---
+# 측정용 임시 CPU 노드: 부하 클라이언트(초당 수만 토큰을 받느라 CPU를 씀)와 CloudGPUFit 예측
+#   시스템 노드는 여유가 1코어 미만이고, GPU 노드에 같이 두면 vLLM의 CPU를 빼앗아 측정이 왜곡됨 (7-2)
+#   7-2의 클라이언트와 같은 c7i.xlarge ($0.1785/h). 파드가 끝나면 1분 뒤 삭제
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: bench-cpu
+spec:
+  template:
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: gpu }   # AMI·서브넷·SG 설정만 공유 (이름과 달리 CPU 인스턴스도 됨)
+      requirements:
+        - { key: node.kubernetes.io/instance-type, operator: In, values: [c7i.xlarge] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: [on-demand] }
+        - { key: kubernetes.io/arch, operator: In, values: [amd64] }
+      taints: [{ key: bench, value: "true", effect: NoSchedule }]
+      expireAfter: 24h
+  limits: { cpu: "16" }     # 최대 4대 = 후보 4종 동시 측정
+  disruption: { consolidationPolicy: WhenEmpty, consolidateAfter: 1m }

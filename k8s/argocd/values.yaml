@@ -1,9 +1,11 @@
 # Argo CD 3.6.6 (차트 10.20.12): 클러스터 안에서 Git을 읽어 와 Git과 같은 상태로 유지 (E20)
-# 쓰지 않는 구성은 끔: SSO(dex), 알림, ApplicationSet. UI는 외부 공개 없이 port-forward로만
+# 쓰지 않는 구성은 끔: SSO(dex), 알림. ApplicationSet은 켬(7-5: deploy/*.yaml마다 Application 자동 생성). UI는 외부 공개 없이 port-forward로만
 crds: { install: true, keep: false }
 dex: { enabled: false }
 notifications: { enabled: false }
-applicationSet: { replicas: 0 }
+applicationSet:
+  replicas: 1
+  resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
 global:
   networkPolicy: { create: true }
 configs:

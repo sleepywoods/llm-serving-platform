@@ -1,0 +1,98 @@
+"""온보딩 로직 테스트 (네트워크·GPU 없음): python -m pytest -q onboarding"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from candidates import select  # noqa: E402
+from decide import decide, report_md, values_yaml  # noqa: E402
+from measure import sweep  # noqa: E402
+
+CATALOG = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))["instances"]
+ARCHS = set(json.loads((HERE / "vllm_archs.json").read_text(encoding="utf-8"))["archs"])
+REQ = {"name": "m", "model": "org/m", "slo": {"ttft_p95_ms": 500, "tpot_p95_ms": 50}, "traffic_rps": 20,
+       "input_len": 128, "output_len": 128}
+CFG = {"architectures": ["Qwen2ForCausalLM"], "num_hidden_layers": 28, "num_attention_heads": 12, "hidden_size": 1536,
+       "num_key_value_heads": 2, "max_position_embeddings": 32768}
+
+
+def info(params):
+    return {"sha": "abc", "gated": False, "safetensors": {"parameters": {"BF16": params}}}
+
+
+def row(n, req_s, ttft=100, tpot=10, errors=0, cpu=10):
+    return {"n": n, "requests": 100, "errors": errors, "req_s": req_s, "tok_s": req_s * 128,
+            "ttft_p95": ttft, "tpot_p95": tpot, "client_cpu_pct": cpu}
+
+
+def pick(params=1.5e9, cfg=CFG, predictor=lambda r, n: {"g4dn.xlarge": 4, "g6.xlarge": 3, "g5.xlarge": 3, "g6e.xlarge": 3}, **kw):
+    return select(REQ, info(int(params)), cfg, CATALOG, ARCHS, predictor, **kw)
+
+
+def test_filter_keeps_cheapest_three():
+    r = pick()
+    assert r["candidates"] == ["g4dn.xlarge", "g6.xlarge", "g5.xlarge"] and "g6e.xlarge" in r["excluded"]
+
+
+def test_known_architectures_supported():   # 7-2에서 직접 서빙한 구조 (목록을 잘못 뽑아 Qwen2가 빠진 적 있음)
+    assert {"Qwen2ForCausalLM", "GPT2LMHeadModel"} <= ARCHS
+
+
+def test_big_model_excludes_t4():
+    r = pick(params=7.6e9)
+    assert "g4dn.xlarge" not in r["candidates"] and "메모리" in r["excluded"]["g4dn.xlarge"]
+
+
+def test_too_big_rejected():
+    assert pick(params=70e9)["status"] == "rejected"
+
+
+def test_predictor_failure_measures_all():
+    def boom(*_):
+        raise RuntimeError("no graph")
+    assert len(pick(predictor=boom)["candidates"]) == 4
+
+
+def test_unsupported_and_gated_rejected():
+    assert pick(cfg={**CFG, "architectures": ["BertForMaskedLM"]})["status"] == "rejected"
+    assert select(REQ, {**info(1), "gated": "manual"}, {}, CATALOG, ARCHS, None)["status"] == "rejected"
+
+
+def test_sweep_retries_once_then_stops():
+    calls = []
+
+    def run(n):
+        calls.append(n)
+        return row(n, n, ttft=900 if n >= 16 or calls == [1, 4] else 100)   # 4는 첫 번째만 잡음
+    rows = sweep(run, REQ["slo"])
+    assert calls == [1, 4, 4, 8, 16, 16] and [r["n"] for r in rows] == [1, 4, 8, 16]
+
+
+def cands(names):
+    return {"request": REQ, "candidates": names, "max_model_len": 1024, "filter": "t", "excluded": {}, "need_gib": 3}
+
+
+def test_decide_by_hourly_cost_not_by_instance_price():
+    # g4dn은 1대가 싸지만 3대가 필요 → g5 1대가 이김
+    res = [{"instance": "g4dn.xlarge", "rows": [row(8, 10)]}, {"instance": "g5.xlarge", "rows": [row(64, 40), row(128, 45, ttft=900)]}]
+    d = decide(cands(["g4dn.xlarge", "g5.xlarge", "g6.xlarge"]), res, CATALOG)
+    assert (d["winner"], d["replicas"], d["max_num_seqs"], d["threshold"]) == ("g5.xlarge", 1, 64, 48)
+    assert d["unmeasured"] == ["g6.xlarge"]
+    assert "maxNumSeqs: 64" in values_yaml(cands([]), d) and "측정 실패" in report_md(cands([]), d)
+
+
+def test_errors_or_slo_miss_never_win():
+    res = [{"instance": "g4dn.xlarge", "rows": [row(1, 99, errors=1)]}, {"instance": "g5.xlarge", "rows": [row(1, 99, tpot=80)]}]
+    assert decide(cands(["g4dn.xlarge", "g5.xlarge"]), res, CATALOG)["status"] == "none"
+
+
+def test_over_quota_is_not_deployed():
+    d = decide(cands(["g4dn.xlarge"]), [{"instance": "g4dn.xlarge", "rows": [row(1, 2)]}], CATALOG)
+    assert d["status"] == "none" and "할당량" in d["reason"]
+
+
+def test_route_line_is_added_inside_models_block():
+    from publish import add_route
+    out = add_route("image:\n  tag: \"a\"\nmodels:\n  org/a: a\n# 주석\nreplicas: 1\n", "org/b", "b")
+    assert out == "image:\n  tag: \"a\"\nmodels:\n  org/a: a\n  org/b: b\n# 주석\nreplicas: 1\n"

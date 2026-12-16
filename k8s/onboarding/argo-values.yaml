@@ -1,0 +1,13 @@
+# Argo Workflows v4.1.7 (차트 2.0.22): 온보딩 파이프라인 실행기. 배포를 맡는 Argo CD와는 다른 프로그램
+# singleNamespace: onboarding 안에서만 동작 → 컨트롤러 권한이 ClusterRole이 아니라 Role (serving의 파드는 건드릴 수 없음)
+# UI 서버는 끔: 실행·조회는 kubectl로 충분하고, 외부에 공개할 화면을 늘리지 않음
+singleNamespace: true
+createAggregateRoles: false    # 사람용 조회·편집 ClusterRole도 만들지 않음
+server: { enabled: false }
+controller:
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+workflow:
+  serviceAccount: { create: true, name: onboarding }
+  rbac: { create: true }    # 실행 파드: 결과 보고(workflowtaskresults)만
+executor:
+  resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 512Mi } }

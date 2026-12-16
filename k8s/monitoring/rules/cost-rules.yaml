@@ -28,6 +28,7 @@ spec:
             or label_replace(vector(0.8048),  "instance_type", "g6.xlarge",      "", "")
             or label_replace(vector(1.861),   "instance_type", "g6e.xlarge",     "", "")
             or label_replace(vector(0.09576), "instance_type", "m7i-flex.large", "", "")
+            or label_replace(vector(0.1785),  "instance_type", "c7i.xlarge",     "", "")
         - record: llm:fixed_hourly_cost_usd
           expr: vector(0.1675)
 
