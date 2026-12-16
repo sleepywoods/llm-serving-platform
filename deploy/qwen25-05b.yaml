@@ -1,0 +1,12 @@
+# 온보딩 파이프라인이 만든 파일 (onboarding/decide.py). 근거: docs/onboarding/qwen25-05b.md
+model:
+  id: Qwen/Qwen2.5-0.5B
+instanceType: g4dn.xlarge   # SLO를 지키는 가장 싼 조합: 1대, $0.526/h
+vllm:
+  maxModelLen: 1024
+  maxNumSeqs: 128          # 측정한 N*
+autoscaling:
+  enabled: true
+  minReplicas: 1          # 예상 20 req/s ÷ (R* 42.7 × 0.75)
+  maxReplicas: 3
+  threshold: 96           # N*의 75%
