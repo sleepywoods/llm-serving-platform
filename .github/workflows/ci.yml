@@ -180,10 +180,13 @@ jobs:
           check no  patch nodepools.karpenter.sh
       - name: helm upgrade
         run: |
-          # --reset-then-reuse-values: 허용 IP처럼 공개 저장소에 둘 수 없는 값과 모델 일시정지 상태를 지난 릴리스에서 이어받음
-          #   단점: 실제 설정의 일부가 Git이 아니라 클러스터 안 릴리스 기록에만 있음 (GitOps와 비교할 점)
+          # --reset-values: Git의 값만 씀. --reset-then-reuse-values로 했더니 git revert로 지운 값이 이전 릴리스에서 되살아나 롤백되지 않았음
+          # --force-conflicts: 누가 kubectl로 바꾼 필드도 Git 값으로 덮어씀. 없으면 그 필드 하나 때문에 배포와 롤백이 모두 실패
+          # 허용 IP만 예외: 공개 저장소에 둘 수 없어 지난 릴리스에서 읽고 로그에서는 가림
           tag=$(git log -1 --format=%H -- router/app.py router/requirements.txt router/Dockerfile)
-          up() { helm upgrade "$1" "$2" -n serving -f "deploy/$1.yaml" --reset-then-reuse-values --rollback-on-failure --timeout 8m "${@:3}" > /dev/null; echo "$1 배포 완료"; }
-          up router  charts/router --set-string image.tag="${tag::12}"
+          cidr=$(helm get values router -n serving -o json | jq -er .ingress.inboundCidr)
+          echo "::add-mask::$cidr"
+          up() { helm upgrade "$1" "$2" -n serving -f "deploy/$1.yaml" --reset-values --force-conflicts --rollback-on-failure --timeout 8m "${@:3}" > /dev/null; echo "$1 배포 완료"; }
+          up router  charts/router --set-string image.tag="${tag::12}" --set-string ingress.inboundCidr="$cidr"
           up sft30m  charts/model
           up gpt2-xl charts/model

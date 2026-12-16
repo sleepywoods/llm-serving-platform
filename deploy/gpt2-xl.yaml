@@ -8,3 +8,4 @@ vllm:
   maxNumSeqs: 128       # 7-3: g5에서 보통 SLO N* = 128
 resources:
   memoryLimit: 13Gi
+replicas: 0             # 실험할 때만 1 (g5.xlarge $1.006/h). 켜고 끄는 것도 Git에 남김
