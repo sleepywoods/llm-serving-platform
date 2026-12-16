@@ -36,7 +36,7 @@ resource "aws_eks_cluster" "this" {
     # API 서버 주소: 노드는 VPC 안(사설)으로, 나는 인터넷(공개)으로 접속. 공개 쪽은 내 IP만
     endpoint_private_access = true
     endpoint_public_access  = true
-    public_access_cidrs     = var.api_allowed_cidrs
+    public_access_cidrs     = var.push_deploy_enabled ? ["0.0.0.0/0"] : var.api_allowed_cidrs # 공개는 E20 Push 실험 동안만 (github-deploy.tf)
   }
 
   access_config {

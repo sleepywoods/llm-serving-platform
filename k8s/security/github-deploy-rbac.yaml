@@ -1,0 +1,26 @@
+# E20 Push 방식: GitHub Actions 배포 역할의 클러스터 안 권한 중 EditPolicy에 없는 것 (실험 뒤 삭제)
+# 차트가 만드는 CRD 3종만, serving 안에서만. Group은 infra/eks/github-deploy.tf의 access entry가 붙여 줌
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: github-deploy-crds
+  namespace: serving
+rules:
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [podmonitors]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [secrets-store.csi.x-k8s.io]
+    resources: [secretproviderclasses]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: github-deploy-crds
+  namespace: serving
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: github-deploy-crds }
+subjects:
+  - { apiGroup: rbac.authorization.k8s.io, kind: Group, name: github-deploy }
