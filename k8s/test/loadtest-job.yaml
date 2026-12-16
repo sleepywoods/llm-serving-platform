@@ -57,7 +57,7 @@ spec:
           volumeMounts:
             - { name: api-keys, mountPath: /etc/loadtest, readOnly: true }
           resources:
-            requests: { cpu: 500m, memory: 512Mi }   # 예약량(스케줄링 기준). limit이 없어 실제로는 더 씀. 시스템 노드 여유가 1코어 미만이라 낮춤
+            requests: { cpu: 250m, memory: 512Mi }   # 예약량(스케줄링 기준). limit이 없어 실제로는 더 씀. 시스템 노드에 남은 예약 여유가 0.3~0.46코어(7-5)
       volumes:
         - name: api-keys
           csi:

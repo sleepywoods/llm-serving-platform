@@ -263,6 +263,7 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
     pending_counted = 0                  # 측정 구간에서 시작했지만 아직 안 끝난 요청 수
     errors = 0
     rejected = 0                         # 429 (라우터 과부하 보호·요청량 제한): 오류와 따로 셈 (E13)
+    reasons = []                         # 오류 이유 (개수만 세면 서버 문제인지 검증 실패인지 알 수 없음, 7-5)
     marks = {}
 
     mix = parse_mix(args.output_mix)
@@ -286,6 +287,8 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
                         counted.append(r)
                     else:
                         errors += 1
+                        reasons.append(f"검증 실패: 받은 토큰 {r['n_out']}, usage {(r['usage'] or {}).get('completion_tokens')}, "
+                                       f"finish {r['finish']}, 기대 {out_len}")
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 429:
                     # 실제 클라이언트처럼 Retry-After만큼 기다렸다 다시 (안 기다리면 거절이 초당 수만 건 쏟아짐)
@@ -296,9 +299,11 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
                     await asyncio.sleep(float(e.response.headers.get("Retry-After", "1")))
                 elif in_window:
                     errors += 1
-            except Exception:
+                    reasons.append(f"HTTP {e.response.status_code}")
+            except Exception as e:
                 if in_window:
                     errors += 1
+                    reasons.append(f"{type(e).__name__}: {e}"[:200])
             finally:
                 if in_window:
                     pending_counted -= 1
@@ -320,7 +325,7 @@ async def closed_group(args, n_workers: int, seed: int, W0: float, W1: float) ->
         r = {k: v for k, v in r.items() if k != "chunks"}
         r["t_send"] -= w0                # 측정 구간 시작 기준 상대 시각 (프로세스 간 비교 가능)
         slim.append(r)
-    return {"counted": slim, "tokens_in_win": tokens_in_win, "errors": errors, "rejected": rejected,
+    return {"counted": slim, "tokens_in_win": tokens_in_win, "errors": errors, "rejected": rejected, "reasons": reasons,
             "cpu_pct": (marks["cpu1"] - marks["cpu0"]) / (marks["wall1"] - marks["wall0"]) * 100,
             "end_epoch": time.time()}
 
@@ -375,6 +380,7 @@ async def run_closed(client, args, rng) -> tuple[dict, dict]:
     cpus = [g["cpu_pct"] for g in groups]
     summary = {"load": N, "procs": P, "errors": sum(g["errors"] for g in groups),
                "rejected": sum(g.get("rejected", 0) for g in groups),
+               "error_reasons": [x for g in groups for x in g.get("reasons", [])][:20],
                "tok_s": sum(g["tokens_in_win"] for g in groups) / args.measure_s,
                "req_s": len(counted) / args.measure_s,
                "drain_s": max(g["end_epoch"] for g in groups) - W1}
@@ -534,7 +540,7 @@ async def main() -> None:
         summary, raw = await (run_burst if args.mode == "burst" else run_closed)(client, args, rng)
         print_summary(args, summary)
         if summary["errors"]:
-            print(f"WARNING: errors {summary['errors']}")
+            print(f"WARNING: errors {summary['errors']} {summary.get('error_reasons', [])}")
         if args.mode == "burst" and summary["cv"] > 10:
             print(f"WARNING: CV {summary['cv']:.1f}% > 10%")
         if summary.get("client_cpu_pct", 0) > 80:
