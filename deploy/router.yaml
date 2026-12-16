@@ -2,3 +2,4 @@
 models:
   skmbkang/tinystories-gpt2-30m-sft: sft30m
   openai-community/gpt2-xl: gpt2-xl
+maxInflightPerKey: 64   # 키 1개가 모델 1개에 동시에 보낼 수 있는 요청 수 (라우터 파드마다 따로 셈)
