@@ -18,7 +18,7 @@
 - 졸업 프로젝트 원본 환경(OneDrive 경로의 CloudGPU\.venv)은 **절대 수정하지 않는다**. 패키지 설치도 하지 않는다.
 
 ## 현재 상태
-- 7-1·7-2·7-3 완료, 다음은 7-4 EKS (상세: docs/progress.md, docs/experiments/7-3/summary.md). 7-1 예측 요청: `orchestrator/dev/requests/{gpt2_sft,gpt2_medium,gpt2_xl,qwen25_1p5b}_b{1,8,32}.json` (4모델 × 3배치), 결과는 `docs/experiments/e1/pred_*.json`, us-east-1, fp16, generate 모드(seq_len 128, max_new_tokens 128), 인스턴스 g4dn/g5/g6/g6e .xlarge
+- 7-1~7-4 완료(E10 Spot 제외), 7-5 온보딩 파이프라인 동작 확인, 다음은 E17~E19 (상세: docs/progress.md, docs/experiments/7-5/onboarding-pipeline.md). 7-1 예측 요청: `orchestrator/dev/requests/{gpt2_sft,gpt2_medium,gpt2_xl,qwen25_1p5b}_b{1,8,32}.json` (4모델 × 3배치), 결과는 `docs/experiments/e1/pred_*.json`, us-east-1, fp16, generate 모드(seq_len 128, max_new_tokens 128), 인스턴스 g4dn/g5/g6/g6e .xlarge
   - seq_len을 64 → 128로 변경: CloudGPUFit 검증 범위(input_length 128~512) 안에 두어 E1 오차 원인을 "미검증 구조(gpt2)" 하나로 좁히기 위함. 128+128-1=255 ≤ n_positions 256
 - AWS: 새 가입 방식(Builder ID 소유) 계정, us-east-1. G and VT 온디맨드 할당량 8 vCPU (2026-12-08 첫 요청 거절 → 사용 계획을 붙여 재요청 → 승인). xlarge(4 vCPU)는 동시에 최대 2대이며, 7-2는 한 번에 1대씩 측정. 8 vCPU 한도의 별도 측정용 계정은 예비로 둠. Standard 온디맨드는 이미 32 vCPU. G&VT 온디맨드 16·Spot 8 증설 요청은 접수 상태(CASE_OPENED, 2026-12-13 확인). AWS Budgets 알림 $100 설정됨.
 
