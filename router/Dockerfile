@@ -1,5 +1,7 @@
 # 라우터 이미지: CPU만 쓰는 작은 프록시 (GPU·torch 없음)
 FROM python:3.11-slim
+# 베이스 이미지가 나온 뒤 배포된 보안 수정 반영 (ECR 스캔 HIGH 16: openssl, glibc, util-linux, perl)
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
