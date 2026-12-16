@@ -6,6 +6,7 @@ vllm:
   maxNumSeqs: 64        # 7-2: g4dn에서 N=64까지 보통 SLO 통과
 autoscaling:
   enabled: true
+  paused: true          # GPU 0대. 켤 때 이 줄을 지우고 푸시
   minReplicas: 1
   maxReplicas: 3        # 할당량 4대 중 1대는 교체용 (gpt2-xl을 함께 띄우면 2대까지가 안전)
   threshold: 48         # 64의 75%. 남긴 25% = API 서버 안에서 기다려 지표에 안 잡히는 요청 + 새 파드가 뜨는 동안의 여유

@@ -203,3 +203,9 @@ E16: 0대 → 첫 응답 295/231 s. 깨울 때마다 약 $0.24 → 공백이 약
 7-4 Helm 전환 + 보안 2차 + CI 코드 (2026-12-15): charts/{model,router} + deploy/*.yaml, 이전 YAML과 값 단위 비교로 의도한 차이만 확인 후 삭제. API 키 해시, 키별 동시 요청 상한, vLLM 나가는 트래픽 제한, 부하 테스트 키 분리. GitHub Actions + OIDC는 네 번째 실행에서 통과, 이미지 router:d6f597927f61·loadtest-client:4069851c7892 push. 상세: docs/experiments/7-4/{helm-charts,security,ci}.md
 발견: ECR 스캔 결과는 buildx가 만든 목록(index)의 안쪽 이미지에만 붙어 태그로는 조회되지 않았음(처음엔 "스캔 안 됨"으로 잘못 해석). PDB가 실험 스크립트에만 있고 운영 YAML에는 없었음. 새 GitHub 저장소는 OIDC sub에 숫자 ID가 붙음
 다음: C 단계(클러스터 재생성 → 차트·네트워크 정책 확인 → E20 → E15)
+7-4 C 단계 (2026-12-16): 클러스터 재생성(apply 16분 15초 + bootstrap 9분 19초) → B 단계 변경 확인 → E20 → E15. 상세: docs/experiments/7-4/{e20-deploy,e15-incident-drill}.md
+확인: 일시정지 해제 시 20초 만에 1대, 배포해도 KEDA가 늘린 대수 유지, 네트워크 정책 14개 경로 의도대로, 폐기한 키 401
+E20: Push는 EKS API를 모든 IP에 열어야 했음(실험 뒤 닫고 역할 삭제). GitOps로 결정. 근거는 속도(비슷함)가 아니라 API 비공개·CI에 클러스터 권한 없음·drift 4~5초 복구. Argo CD 권한은 serving 쓰기 + Secret 제외 읽기로 축소
+E15: 급증 시 SLO 위반 7분, 사용자 실패 0. 오타 배포로 요청 1,198/3,300 실패, 254초 → CI 통과 커밋만 올라가는 release 브랜치로 바꿔 같은 오타에 실패 0
+배운 점: 롤백이 "성공"으로 표시돼도 되돌아가지 않을 수 있음(이전 릴리스 값 재사용). 시작값을 확인하지 않은 측정(4초 롤백)은 버림. Argo CD의 Synced/Healthy는 서비스 정상을 뜻하지 않음
+라우터 이미지에 OS 보안 업데이트 추가: HIGH 16 → 5

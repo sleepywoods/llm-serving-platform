@@ -64,10 +64,11 @@ kubectl -n monitoring port-forward svc/kps-grafana 3000:80
 ```
 
 ## 복원 (destroy 후 다시 만들 때)
-`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh <라우터 태그> [API 키 해시 파일]` (약 20분 + 4분)
+`infra/eks`에서 `terraform apply` → 저장소 루트에서 `bash k8s/bootstrap.sh [API 키 해시 파일]` (약 16분 + 10분). 라우터·모델은 Argo CD가 Git `release` 브랜치대로 배포
 
 ## 정리
 ```bash
+kubectl -n argocd delete app --all     # 먼저: 남아 있으면 아래에서 지운 Ingress를 Argo CD가 몇 초 만에 되살림 (앱만 지워지고 자원은 남음)
 kubectl delete ingress --all -A      # ALB·보안 그룹은 LB Controller가 만든 것 → 컨트롤러가 살아 있을 때 지워야 함
 aws elbv2 describe-load-balancers --profile llm-platform --region us-east-1 --query 'LoadBalancers[].LoadBalancerName'   # 빈 목록 확인
 kubectl delete pod gpu-smoke --ignore-not-found
@@ -78,7 +79,13 @@ kubectl get nodeclaims               # 비었는지 확인
 `terraform destroy`를 먼저 하면 Karpenter·LB Controller가 사라져 GPU EC2·ALB가 고아로 남을 수 있다 → 위 순서가 중요.
 destroy가 서브넷 DependencyViolation으로 멈추면: VPC 안 `available` 상태 ENI(`aws-K8S-i-...`, 종료된 노드의 VPC CNI 것)와 남은 보안 그룹을 확인해 지우고 다시 destroy
 
-## 모델과 라우터 배포 (Helm)
+## 배포 (Argo CD, 2026-12-16부터)
+`deploy/*.yaml` 수정 → main에 푸시 → CI 통과 → CI가 `release` 브랜치를 옮김 → Argo CD가 반영 (약 2~4분). 되돌리기는 `git revert`.
+- `argocd/values.yaml`(설치, 읽기 권한 축소), `argocd/rbac.yaml`(쓰기는 serving만), `argocd/apps.yaml`(무엇을 어디에)
+- 상태: `kubectl -n argocd get app`. UI: `kubectl -n argocd port-forward svc/argocd-server 8081:80` → http://localhost:8081 (admin, 비밀번호는 Secret `argocd-initial-admin-secret`)
+- 모델 켜기/끄기도 Git으로: sft30m은 `autoscaling.paused`, gpt2-xl은 `replicas`
+
+## 차트를 직접 다룰 때 (Argo CD가 없는 클러스터)
 ```bash
 helm upgrade --install sft30m charts/model -n serving -f deploy/sft30m.yaml
 helm upgrade --install router charts/router -n serving -f deploy/router.yaml \
