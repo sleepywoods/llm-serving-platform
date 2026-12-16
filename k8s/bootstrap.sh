@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # 클러스터 안 구성 요소를 한 번에 복원한다 (infra/eks terraform apply 직후, Git Bash, 저장소 루트에서)
-#   bash k8s/bootstrap.sh <라우터 이미지 태그> [API 키 해시 파일 경로]
+#   bash k8s/bootstrap.sh [API 키 해시 파일 경로]
+#   라우터·모델은 Argo CD가 Git(main)의 deploy/*.yaml대로 배포함 → 이미지 태그를 인자로 받지 않음. 로컬의 커밋하지 않은 변경은 반영되지 않음
 #   해시 파일(router/make_key.py가 출력한 줄들)을 주면 Secrets Manager(llm-platform/router-api-keys)에 새 버전으로 넣음. 이미 있으면 생략 가능
-# - GPU는 띄우지 않는다: 모델은 0대로 올림. 실험할 때 README의 "모델 켜기"
+# - GPU는 띄우지 않는다: Git의 값이 0대/일시정지인지 먼저 확인하고, 아니면 멈춤 (ALLOW_GPU=1이면 진행)
 # - 이미지 미러링은 하지 않는다: ECR(infra/registry)은 destroy 대상이 아니라 이미 있음
 # - 단계별 소요 시간을 출력 (재현성 기록용)
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
-ROUTER_TAG=$1
-KEY_FILE=${2:-}
+KEY_FILE=${1:-}
+git fetch -q origin main
+if [ "${ALLOW_GPU:-0}" != 1 ]; then
+  git show origin/main:deploy/sft30m.yaml | grep -qE '^  paused: true' && git show origin/main:deploy/gpt2-xl.yaml | grep -qE '^replicas: 0' \
+    || { echo "Git(main)에서 모델이 켜져 있음 → 부트스트랩하면 GPU가 뜸. 의도했다면 ALLOW_GPU=1"; exit 1; }
+fi
 HELM=${HELM:-$(command -v helm || ls "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Helm.Helm_*/*/helm.exe | head -1)}
 T0=$(date +%s)
 step() { echo "[$(( $(date +%s) - T0 ))s] $*"; }
@@ -68,24 +73,25 @@ kubectl create namespace serving --dry-run=client -o yaml | kubectl apply -f - >
 # 파드가 ALB 타깃에서 healthy가 되어야 Ready로 치는 readiness gate (E6)
 kubectl label namespace serving elbv2.k8s.aws/pod-readiness-gate-inject=enabled --overwrite >/dev/null
 
-step "라우터 + 공통 정책 ($ROUTER_TAG)"
+step "Argo CD 3.6.6 (차트 10.20.12)"
+"$HELM" repo add argo https://argoproj.github.io/argo-helm --force-update >/dev/null
+"$HELM" upgrade --install argocd argo/argo-cd --version 10.20.12 -n argocd --create-namespace \
+  -f k8s/argocd/values.yaml --wait --timeout 5m >/dev/null
+kubectl apply -f k8s/argocd/rbac.yaml >/dev/null
+
+step "라우터 + 모델 (Argo CD가 Git대로 배포)"
 if [ -n "$KEY_FILE" ]; then   # 값은 출력하지 않음
   aws secretsmanager put-secret-value --profile llm-platform --region us-east-1 \
     --secret-id llm-platform/router-api-keys --secret-string "file://$KEY_FILE" >/dev/null
 fi
 MY_IP=$(curl -s https://checkip.amazonaws.com | tr -d '\r\n')
-# --set-string: SHA가 숫자로만 되어 있어도 문자열로 취급
-"$HELM" upgrade --install router charts/router -n serving -f deploy/router.yaml \
-  --set-string image.tag="$ROUTER_TAG" --set-string ingress.inboundCidr="$MY_IP/32" >/dev/null
+INBOUND_CIDR="$MY_IP/32" envsubst '${INBOUND_CIDR}' < k8s/argocd/apps.yaml | kubectl apply -f - >/dev/null
 # readiness gate는 파드가 생길 때 웹훅이 넣는데, 그때 TargetGroupBinding이 있어야 함 → 생긴 뒤 라우터 재시작
 until kubectl -n serving get targetgroupbindings --no-headers 2>/dev/null | grep -q router; do sleep 3; done
 kubectl -n serving rollout restart deploy/router >/dev/null
 kubectl -n serving rollout status deploy/router --timeout=300s >/dev/null
 echo "  ALB: http://$(kubectl -n serving get ingress router -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
-
-step "모델 (GPU 0대로)"
-"$HELM" upgrade --install sft30m  charts/model -n serving -f deploy/sft30m.yaml  --set autoscaling.paused=true >/dev/null
-"$HELM" upgrade --install gpt2-xl charts/model -n serving -f deploy/gpt2-xl.yaml --set replicas=0 >/dev/null
+kubectl -n argocd get app --no-headers
 
 step "완료"
 kubectl get pods -A --no-headers | awk '{print $1}' | sort | uniq -c

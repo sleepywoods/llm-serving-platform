@@ -10,6 +10,12 @@ kubectl -n monitoring port-forward svc/kps-kube-prometheus-stack-alertmanager 90
 kubectl get pods -n serving -o wide; kubectl get nodeclaims
 ```
 
+## 조치는 Git으로 (Argo CD, 2026-12-16부터)
+- `serving`의 자원은 Argo CD가 Git(main)의 `deploy/*.yaml`과 같게 유지함. `kubectl scale`·`set env`·`edit`는 **몇 초 만에 되돌려짐** (Git에 적힌 필드일 때)
+- 값 바꾸기: `deploy/<이름>.yaml` 수정 → 커밋 → 푸시 (반영 약 1~2분). 되돌리기: `git revert <커밋>` → 푸시
+- 상태: `kubectl -n argocd get app` (Synced = Git과 같음, Healthy = 파드 정상). 마지막 배포 커밋: `kubectl -n argocd get app router -o jsonpath='{.status.sync.revision}'`
+- 급해서 손으로 고쳐야 하면 그 앱의 자동 맞춤을 먼저 끔: `kubectl -n argocd patch app router --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`. 끝나면 `k8s/argocd/apps.yaml`을 다시 적용해 켬 (꺼 둔 채 잊으면 이후 배포가 조용히 멈춤)
+
 ## LLMTTFTSLOBreach
 - 의미: 한 모델의 TTFT p95가 500 ms를 5분 넘게 초과. 사용자가 첫 글자를 늦게 봄
 - 먼저 볼 것: vLLM 대시보드 "요청 수: 처리 중 / 대기", 파드·노드 수
@@ -45,7 +51,8 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 ## LLMModelNoBackend
 - 의미: 0대로 줄인 모델에 요청이 와서 503으로 거절 중
 - 원인: KEDA는 0대에서 지표(vLLM /metrics)가 없어 스스로 깨우지 못함(E9 기록), HPA도 0대 대상은 무시
-- 조치: `kubectl scale deploy/<모델> -n serving --replicas=1` → 약 6분 뒤 Ready. 반복되면 minReplicaCount 1 또는 라우터 요청 수 기반 깨우기(라우터 지표로 KEDA 트리거) 검토 = E16 "0대 축소 비용 vs 첫 요청 지연"
+- **먼저 확인**: 파드가 정상인데도 이 알림이 오면 라우터의 모델 이름(`deploy/router.yaml`의 `models`)이 틀렸을 수 있음 → 최근 커밋 확인 후 `git revert`
+- 조치: `deploy/<모델>.yaml`에서 `replicas: 1`(KEDA 모델은 `paused` 삭제) → 푸시 → 약 6분 뒤 Ready. 반복되면 minReplicaCount 1 또는 라우터 요청 수 기반 깨우기(라우터 지표로 KEDA 트리거) 검토 = E16 "0대 축소 비용 vs 첫 요청 지연"
 - 사례: 2026-12-14 알림 검증 때 sft30m 0대에 1 req/s → 발화 확인 (docs/experiments/7-4/alerts-cost.md)
 
 ## LLMScrapeTargetDown
@@ -54,7 +61,7 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 
 ## LLMGPUIdle
 - 의미: GPU 노드 비용이 나가는데 30분 동안 생성 토큰 0
-- 조치: 실험이 끝났으면 `kubectl scale deploy/<모델> -n serving --replicas=0` (KEDA paused-replicas 주석도 확인). 노드는 Karpenter가 2분 뒤 삭제
+- 조치: 실험이 끝났으면 Git에서 `replicas: 0`(KEDA 모델은 `autoscaling.paused: true`). 노드는 Karpenter가 2분 뒤 삭제
 
 ## LLMClusterCostHigh
 - 의미: 시간당 비용 > $2.5가 15분 (할당량 8 vCPU 안 정상 최대 약 $2.4)
@@ -74,5 +81,5 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 
 ## 노드 비우기 (drain, 노드 교체·업그레이드)
 - 모델마다 PDB(minAvailable 1)가 있어 **파드가 1대뿐이면 drain이 끝나지 않음** (서비스를 지키려고 막는 것이지 고장이 아님)
-- 순서: 2대로 늘림(KEDA 모델은 `--set autoscaling.minReplicas=2`, 아니면 `--set replicas=2`) → 새 파드 Ready 확인 → drain → 원래 값으로
+- 순서: 2대로 늘림(Git에서 KEDA 모델은 `autoscaling.minReplicas: 2`, 아니면 `replicas: 2`) → 새 파드 Ready 확인 → drain → 원래 값으로
 - 교체용 노드가 필요하므로 GPU 할당량 1대분이 비어 있어야 함 (E11: 없으면 9분 넘게 거절)
