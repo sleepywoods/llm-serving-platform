@@ -103,7 +103,7 @@ data:
           "id": 2,
           "type": "timeseries",
           "title": "TPOT p50 / p95 (SLO 50 ms)",
-          "description": "요청별 출력 토큰당 시간",
+          "description": "요청별 출력 토큰당 시간. 가장 작은 버킷이 10 ms라 그보다 빠르면 p50·p95는 5·9.5 ms로 고정된 추정값 → 평균을 볼 것",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -138,6 +138,15 @@ data:
               },
               "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket{model_name=~\"$model\"}[1m])))",
               "legendFormat": "p95"
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              },
+              "expr": "sum(rate(vllm:request_time_per_output_token_seconds_sum{model_name=~\"$model\"}[1m])) / sum(rate(vllm:request_time_per_output_token_seconds_count{model_name=~\"$model\"}[1m]))",
+              "legendFormat": "평균"
             }
           ]
         },

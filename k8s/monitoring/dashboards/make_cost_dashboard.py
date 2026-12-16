@@ -14,7 +14,8 @@ from pathlib import Path
 DS = {"type": "prometheus", "uid": "prometheus"}
 
 # 구간 누적 비용: 시간당 비용의 구간 평균 × 구간 시간(h). 기록 간격과 무관하게 정확
-RANGE_COST = "avg_over_time({q}[$__range]) * $__range_s / 3600"
+# 식(sum 등)에는 [범위]를 바로 못 붙이므로 서브쿼리 [범위:간격]을 쓴다 (없으면 parse error → No data)
+RANGE_COST = "avg_over_time(({q})[$__range:30s]) * $__range_s / 3600"
 
 
 def stat(title, expr, unit, desc, x, w=6, decimals=3):

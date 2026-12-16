@@ -101,7 +101,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "avg_over_time(llm:cluster_hourly_cost_usd[$__range]) * $__range_s / 3600",
+              "expr": "avg_over_time((llm:cluster_hourly_cost_usd)[$__range:30s]) * $__range_s / 3600",
               "instant": false
             }
           ],
@@ -144,7 +144,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "avg_over_time(sum(llm:node_hourly_cost_usd{nodepool=\"gpu\"}) or vector(0)[$__range]) * $__range_s / 3600",
+              "expr": "avg_over_time((sum(llm:node_hourly_cost_usd{nodepool=\"gpu\"}) or vector(0))[$__range:30s]) * $__range_s / 3600",
               "instant": false
             }
           ],
@@ -187,7 +187,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "avg_over_time(llm:gpu_unallocated_hourly_cost_usd[$__range]) * $__range_s / 3600",
+              "expr": "avg_over_time((llm:gpu_unallocated_hourly_cost_usd)[$__range:30s]) * $__range_s / 3600",
               "instant": false
             }
           ],

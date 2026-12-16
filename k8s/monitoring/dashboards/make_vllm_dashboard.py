@@ -19,8 +19,9 @@ PANELS = [
      "첫 토큰까지 시간. 히스토그램(구간별 counter)이라 15초 사이 끝난 요청이 모두 반영됨"),
     ("TPOT p50 / p95 (SLO 50 ms)", "s", [
         (f'histogram_quantile(0.5, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket{{{M}}}[1m])))', "p50"),
-        (f'histogram_quantile(0.95, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket{{{M}}}[1m])))', "p95")],
-     "요청별 출력 토큰당 시간"),
+        (f'histogram_quantile(0.95, sum by (le) (rate(vllm:request_time_per_output_token_seconds_bucket{{{M}}}[1m])))', "p95"),
+        (f'sum(rate(vllm:request_time_per_output_token_seconds_sum{{{M}}}[1m])) / sum(rate(vllm:request_time_per_output_token_seconds_count{{{M}}}[1m]))', "평균")],
+     "요청별 출력 토큰당 시간. 가장 작은 버킷이 10 ms라 그보다 빠르면 p50·p95는 5·9.5 ms로 고정된 추정값 → 평균을 볼 것"),
     ("요청 수: 처리 중 / 대기 (파드별)", "short", [
         (f'sum by (pod) (vllm:num_requests_running{{{M}}})', "running {{pod}}"),
         (f'sum by (pod) (vllm:num_requests_waiting{{{M}}})', "waiting {{pod}}")],
