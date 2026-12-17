@@ -1,0 +1,12 @@
+# E19 카나리 실험용 새 버전. 기존(opt-125m)과 다른 값만 바꿔 가며 시험하고, 끝나면 이 파일과 router.yaml의 canaries를 지움
+model:
+  id: facebook/opt-125m
+instanceType: g4dn.xlarge
+vllm:
+  maxModelLen: 1024
+  maxNumSeqs: 128
+autoscaling:
+  enabled: false
+replicas: 1
+pdb:
+  enabled: false
