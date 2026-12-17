@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330" font-family="'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif" role="img" aria-labelledby="t d">
+<title id="t">모델 온보딩 흐름</title><desc id="d">요청 파일을 넣으면 후보 GPU를 거르고, 임시 GPU에서 부하 테스트를 한 뒤, 가장 싼 조합을 배포 제안으로 만든다. 사람은 두 번 승인한다.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+<rect width="1200" height="330" fill="#fff"/>
+<rect x="225" y="20" width="620" height="215" rx="12" fill="#FFFDF8" stroke="#C77700" stroke-width="1.5"/>
+<text x="241" y="44" font-size="14" text-anchor="start" fill="#C77700" font-weight="bold">자동: Argo Workflows</text>
+<rect x="15" y="80" width="170" height="100" rx="8" fill="#FFFFFF" stroke="#777777" stroke-width="1.5"/>
+<text x="100.0" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">요청 파일</text>
+<text x="100.0" y="136.0" font-size="13" text-anchor="middle" fill="#444">모델 ID</text>
+<text x="100.0" y="154.0" font-size="13" text-anchor="middle" fill="#444">SLO · 예상 트래픽</text>
+<rect x="245" y="80" width="170" height="100" rx="8" fill="#FFF3E0" stroke="#C77700" stroke-width="1.5"/>
+<text x="330.0" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">① 후보 거르기</text>
+<text x="330.0" y="136.0" font-size="13" text-anchor="middle" fill="#444">메모리 · 대역폭 계산</text>
+<text x="330.0" y="154.0" font-size="13" text-anchor="middle" fill="#444">CloudGPUFit 예측</text>
+<rect x="450" y="80" width="170" height="100" rx="8" fill="#FFF3E0" stroke="#C77700" stroke-width="1.5"/>
+<text x="535.0" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">② 부하 테스트</text>
+<text x="535.0" y="136.0" font-size="13" text-anchor="middle" fill="#444">후보마다 임시 GPU</text>
+<text x="535.0" y="154.0" font-size="13" text-anchor="middle" fill="#444">동시 요청 1 → 128</text>
+<rect x="655" y="80" width="170" height="100" rx="8" fill="#FFF3E0" stroke="#C77700" stroke-width="1.5"/>
+<text x="740.0" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">③ 결정</text>
+<text x="740.0" y="136.0" font-size="13" text-anchor="middle" fill="#444">SLO를 지키는</text>
+<text x="740.0" y="154.0" font-size="13" text-anchor="middle" fill="#444">가장 싼 종류와 대수</text>
+<rect x="885" y="80" width="135" height="100" rx="8" fill="#F2ECFB" stroke="#7B4FC9" stroke-width="1.5"/>
+<text x="952.5" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">④ 배포 PR</text>
+<text x="952.5" y="136.0" font-size="13" text-anchor="middle" fill="#444">근거 보고서 포함</text>
+<text x="952.5" y="154.0" font-size="13" text-anchor="middle" fill="#444">사람이 승인</text>
+<rect x="1050" y="80" width="135" height="100" rx="8" fill="#F2ECFB" stroke="#7B4FC9" stroke-width="1.5"/>
+<text x="1117.5" y="117.0" font-size="15" text-anchor="middle" fill="#222" font-weight="bold">⑤ 공개 PR</text>
+<text x="1117.5" y="136.0" font-size="13" text-anchor="middle" fill="#444">라우터에 등록</text>
+<text x="1117.5" y="154.0" font-size="13" text-anchor="middle" fill="#444">사람이 승인</text>
+<path d="M185,130 H243" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M415,130 H448" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M620,130 H653" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M825,130 H883" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M1020,130 H1048" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M740,180 V210 H535 V182" fill="none" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="637" y="228" font-size="12.5" text-anchor="middle" fill="#444">뺀 후보 중 더 쌀 수 있는 것만 추가로 측정</text>
+<text x="15" y="275" font-size="13.5" text-anchor="start" fill="#444">측정이 끝난 임시 GPU는 자동으로 삭제된다.</text>
+<text x="15" y="300" font-size="13.5" text-anchor="start" fill="#444">④가 승인되면 Argo CD가 모델을 배포하고, 모델이 준비된 뒤 ⑤로 공개한다.</text>
+</svg>
