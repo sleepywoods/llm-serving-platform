@@ -1,9 +1,9 @@
 {
-  "note": "온디맨드 us-east-1. 가격은 k8s/monitoring/rules/cost-rules.yaml과 같은 값, memory_mib는 7-2에서 nvidia-smi로 잰 값",
+  "note": "온디맨드 us-east-1. 가격은 k8s/monitoring/rules/cost-rules.yaml과 같은 값, memory_mib는 7-2에서 nvidia-smi로 잰 값, bandwidth_gb_s는 NVIDIA 공개 사양",
   "instances": {
-    "g4dn.xlarge": { "gpu": "T4", "memory_mib": 15360, "usd_per_hour": 0.526 },
-    "g6.xlarge": { "gpu": "L4", "memory_mib": 23034, "usd_per_hour": 0.8048 },
-    "g5.xlarge": { "gpu": "A10G", "memory_mib": 23028, "usd_per_hour": 1.006 },
-    "g6e.xlarge": { "gpu": "L40S", "memory_mib": 46068, "usd_per_hour": 1.861 }
+    "g4dn.xlarge": { "gpu": "T4", "memory_mib": 15360, "bandwidth_gb_s": 320, "usd_per_hour": 0.526 },
+    "g6.xlarge": { "gpu": "L4", "memory_mib": 23034, "bandwidth_gb_s": 300, "usd_per_hour": 0.8048 },
+    "g5.xlarge": { "gpu": "A10G", "memory_mib": 23028, "bandwidth_gb_s": 600, "usd_per_hour": 1.006 },
+    "g6e.xlarge": { "gpu": "L40S", "memory_mib": 46068, "bandwidth_gb_s": 864, "usd_per_hour": 1.861 }
   }
 }

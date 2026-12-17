@@ -7,7 +7,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from candidates import select  # noqa: E402
 from decide import decide, report_md, values_yaml  # noqa: E402
-from measure import sweep  # noqa: E402
+from measure import meets_slo, sweep  # noqa: E402
 
 CATALOG = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))["instances"]
 ARCHS = set(json.loads((HERE / "vllm_archs.json").read_text(encoding="utf-8"))["archs"])
@@ -62,7 +62,7 @@ def test_unsupported_and_gated_rejected():
 def test_sweep_retries_once_then_stops():
     calls = []
 
-    def run(n):
+    def run(n, _s):
         calls.append(n)
         return row(n, n, ttft=900 if n >= 16 or calls == [1, 4] else 100)   # 4는 첫 번째만 잡음
     rows = sweep(run, REQ["slo"])
@@ -80,6 +80,37 @@ def test_decide_by_hourly_cost_not_by_instance_price():
     assert (d["winner"], d["replicas"], d["max_num_seqs"], d["threshold"]) == ("g5.xlarge", 1, 64, 48)
     assert d["unmeasured"] == ["g6.xlarge"]
     assert "maxNumSeqs: 64" in values_yaml(cands([]), d) and "측정 실패" in report_md(cands([]), d)
+
+
+def test_slow_model_is_measured_longer():
+    calls = []
+
+    def run(n, s):
+        calls.append((n, s))
+        return {**row(n, 0.2), "requests": int(0.2 * s)}
+    sweep(run, REQ["slo"], [1])
+    assert calls == [(1, 30), (1, 120)]   # 6개뿐 → 30개에 필요한 165초, 상한 120초
+
+
+def test_one_error_in_thousands_is_allowed():
+    slo = REQ["slo"]
+    assert meets_slo({**row(1, 1), "requests": 3711, "errors": 1}, slo)
+    assert not meets_slo({**row(1, 1), "requests": 500, "errors": 1}, slo)
+    assert not meets_slo({**row(1, 1), "requests": 1000, "errors": 5}, slo)
+
+
+QWEN7B = {**CFG, "num_attention_heads": 28, "hidden_size": 3584, "num_key_value_heads": 4, "vocab_size": 152064,
+          "tie_word_embeddings": False}
+
+
+def test_bandwidth_floor_drops_l4_for_7b():   # 실측: L4 N=1 TPOT 56 ms (탈락), A10G 32 ms
+    r = pick(params=7615616512, cfg=QWEN7B)
+    assert r["candidates"] == ["g5.xlarge", "g6e.xlarge"] and "하한" in r["excluded"]["g6.xlarge"]
+    assert "g6.xlarge" in pick(params=7615616512, cfg=QWEN7B, use_filter=False)["candidates"]
+
+
+def test_bandwidth_floor_skipped_for_moe():
+    assert "g6.xlarge" in pick(params=7615616512, cfg={**QWEN7B, "num_experts": 60})["candidates"]
 
 
 def test_errors_or_slo_miss_never_win():

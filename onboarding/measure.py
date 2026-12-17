@@ -16,6 +16,9 @@ from pathlib import Path
 CLIENT = Path(__file__).resolve().parent.parent / "loadtest" / "vllm_client.py"
 LEVELS = [1, 4, 8, 16, 32, 64, 128]
 PER_PROC = 16          # 클라이언트 프로세스 1개가 맡을 동시 요청 수 (7-2와 같음)
+MAX_ERROR_RATE = 0.001 # 0.1%까지 허용. 0개 기준이면 수천 개 중 우연한 1개로 탈락 (요청이 1,000개보다 적으면 사실상 0개 기준)
+MIN_REQUESTS = 30      # 이보다 적으면 p95가 최댓값과 같아짐 → 더 길게 다시 잼
+MAX_MEASURE_S = 120
 CLIENT_CPU_LIMIT = 90  # 넘으면 서버가 아니라 측정 도구의 한계일 수 있음
 
 
@@ -39,16 +42,22 @@ def summarize(record):
 
 
 def meets_slo(row, slo):
-    return bool(row["requests"]) and not row["errors"] \
+    limit = slo.get("max_error_rate", MAX_ERROR_RATE)
+    return bool(row["requests"]) and row["errors"] <= limit * (row["requests"] + row["errors"]) \
         and row["ttft_p95"] <= slo["ttft_p95_ms"] and row["tpot_p95"] <= slo["tpot_p95_ms"]
 
 
-def sweep(run_level, slo, levels=LEVELS):
+def sweep(run_level, slo, levels=LEVELS, measure_s=30):
+    """run_level(n, 측정 초) → 요약 한 줄"""
     rows = []
     for n in levels:
-        row = run_level(n)
-        if not meets_slo(row, slo):
-            again = run_level(n)
+        row, retried = run_level(n, measure_s), False
+        if 0 < row["requests"] < MIN_REQUESTS:   # 느린 모델: 표본이 모일 시간을 계산해 다시 (재시도를 겸함)
+            longer = min(MAX_MEASURE_S, math.ceil(measure_s * MIN_REQUESTS / row["requests"] * 1.1))
+            row, retried = run_level(n, longer), True
+            row["measure_s"] = longer
+        if not retried and not meets_slo(row, slo):
+            again = run_level(n, measure_s)
             row = again if meets_slo(again, slo) else row
             row["retried"] = True
         rows.append(row)
@@ -69,12 +78,12 @@ def main():
     a = p.parse_args()
     request = json.loads(a.request)
 
-    def run_level(n):
+    def run_level(n, measure_s):
         with tempfile.TemporaryDirectory() as d:
             rc = subprocess.run([sys.executable, str(CLIENT), "--base", a.base, "--model", request["model"],
                                  "--mode", "closed", "--concurrency", str(n), "--procs", str(max(1, math.ceil(n / PER_PROC))),
                                  "--input-len", str(request["input_len"]), "--output-len", str(request["output_len"]),
-                                 "--warmup-s", str(a.warmup_s), "--measure-s", str(a.measure_s),
+                                 "--warmup-s", str(a.warmup_s), "--measure-s", str(measure_s),
                                  "--server-label", a.instance, "--out-dir", d]).returncode
             files = list(Path(d).glob("vllm_*_closed*.json"))
             if rc or not files:
@@ -82,7 +91,7 @@ def main():
             return summarize(json.loads(files[0].read_text(encoding="utf-8")))
 
     t0 = time.time()
-    rows = sweep(run_level, request["slo"], [n for n in LEVELS if n <= a.max_n])
+    rows = sweep(run_level, request["slo"], [n for n in LEVELS if n <= a.max_n], a.measure_s)
     result = {"instance": a.instance, "rows": rows, "elapsed_s": round(time.time() - t0, 1)}
     Path(a.out).write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result, indent=1))

@@ -2,8 +2,9 @@
 
   ① vLLM이 지원하는 구조인가 (vllm_archs.json = v0.35.0 레지스트리에서 뽑은 목록). 아니면 중단
   ② GPU 메모리에 들어가는가 (fp16 가중치 + 최대 길이 요청 1개의 KV 캐시 + 여유). 안 들어가면 제외
-  ③ CloudGPUFit으로 시간을 예측해 비용 상위 top_k개만 남김 (7-2 E2: vLLM 기준 top-3이 비용 1등을 12/12 포함)
-     예측할 수 없는 구조이거나 실패하면 ②를 통과한 전부를 측정 (--no-filter도 같음, E17 비교용)
+  ③ 메모리 대역폭만으로 계산한 TPOT 하한이 SLO를 넘는가 (혼자 써도 못 지킴). 넘으면 제외
+  ④ CloudGPUFit으로 시간을 예측해 비용 상위 top_k개만 남김 (7-2 E2: vLLM 기준 top-3이 비용 1등을 12/12 포함)
+     예측할 수 없는 구조이거나 실패하면 ③을 통과한 전부를 측정. --no-filter는 ③·④를 건너뜀 (E17 비교용)
 
 출력(JSON): candidates(측정할 인스턴스), excluded(제외한 것과 이유), prediction, model 정보
   python onboarding/candidates.py --request onboarding/requests/qwen25-05b.json --out candidates.json
@@ -22,6 +23,10 @@ HERE = Path(__file__).resolve().parent
 CLOUDGPUFIT = Path(os.environ.get("CLOUDGPUFIT_HOME", "/opt/cloudgpufit/orchestrator"))
 MEMORY_UTILIZATION = 0.9    # vLLM이 쓰는 GPU 메모리 비율보다 크지 않게 잡음
 OVERHEAD_GIB = 1.5          # CUDA 컨텍스트 + 활성값 + CUDA Graph. 넉넉히 잡은 가정 (측정값 아님)
+# 공개 사양 대비 실제로 쓸 수 있는 대역폭의 상한. 지금까지 N=1 실측 21건(5개 모델, GPU 4종)의 최대가 0.84 → 여유를 둔 0.9
+# (1.0이면 Qwen2.5-7B + L4가 47 ms로 계산돼 통과하지만 실측은 56 ms)
+BANDWIDTH_EFFICIENCY = 0.9
+MOE_KEYS = ("num_local_experts", "num_experts", "n_routed_experts")
 DTYPE_BYTES = {"F64": 8, "F32": 4, "F16": 2, "BF16": 2, "float32": 4, "float16": 2, "bfloat16": 2}
 
 
@@ -50,6 +55,16 @@ def kv_bytes_per_token(c):
     heads = c.get("num_attention_heads") or c["n_head"]
     hidden = c.get("hidden_size") or c["n_embd"]
     return 2 * layers * (c.get("num_key_value_heads") or heads) * (c.get("head_dim") or hidden // heads) * 2
+
+
+def tpot_floor_ms(weights, config, inst):
+    """토큰 1개를 만들 때 읽는 가중치 ÷ 대역폭. 요청이 하나뿐이어도 이보다 빠를 수 없음. 계산할 수 없으면 None
+    입력 임베딩은 한 줄만 읽으므로 뺌 (출력층과 공유한다고 명시된 경우는 출력층 계산에서 전부 읽으므로 빼지 않음)"""
+    if any(config.get(k) for k in MOE_KEYS):   # 전문가 일부만 읽음 → 전체 가중치로 계산하면 멀쩡한 GPU를 버리게 됨
+        return None
+    if config.get("tie_word_embeddings") is not True:
+        weights -= 2 * (config.get("vocab_size") or 0) * (config.get("hidden_size") or config.get("n_embd") or 0)
+    return weights / (inst["bandwidth_gb_s"] * 1e9 * BANDWIDTH_EFFICIENCY) * 1000
 
 
 def serving_len(request, config):
@@ -121,11 +136,21 @@ def select(request, info, config, catalog, archs, predictor, top_k=3, use_filter
                   need_gib=round(need, 2), excluded=excluded)
     if not fits:
         return {**result, "status": "rejected", "reason": f"모든 후보 GPU에서 메모리 부족 (필요 {need:.1f} GiB)"}
+    if use_filter:
+        limit = request["slo"]["tpot_p95_ms"]
+        floors = {n: tpot_floor_ms(weights, config, catalog[n]) for n in fits}
+        for n, ms in floors.items():
+            if ms is not None and ms > limit:
+                excluded[n] = f"TPOT 하한 {ms:.1f} ms > SLO {limit} ms (가중치 ÷ 대역폭 {catalog[n]['bandwidth_gb_s']} GB/s의 {BANDWIDTH_EFFICIENCY:.0%})"
+        fits = [n for n in fits if n not in excluded]
+        result["tpot_floor_ms"] = {n: None if ms is None else round(ms, 1) for n, ms in floors.items()}
+        if not fits:
+            return {**result, "status": "rejected", "reason": "모든 후보 GPU에서 TPOT 하한이 SLO를 넘음"}
     result.update(status="ok", candidates=fits)
     if not use_filter:
         result["filter"] = "사용 안 함 (--no-filter)"
     elif len(fits) <= top_k:
-        result["filter"] = f"메모리를 통과한 후보가 {len(fits)}개(≤ top-{top_k})라 예측 생략"
+        result["filter"] = f"메모리·대역폭 계산을 통과한 후보가 {len(fits)}개(≤ top-{top_k})라 예측 생략"
     else:
         try:
             preds = predictor(request, fits)
