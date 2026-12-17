@@ -170,7 +170,7 @@ def test_second_round_results_are_merged(tmp_path, monkeypatch):
     c = {**cands(["g5.xlarge"]), "ranked_out": ["g6e.xlarge"], "excluded": {"g6e.xlarge": "4위"}}
     first = [json.dumps({"instance": "g5.xlarge", "rows": [row(128, 25.6)]})]
     second = [json.dumps({"instance": "g6e.xlarge", "rows": [row(128, 49)]})]
-    for name, v in {"c": json.dumps(c), "r": json.dumps(first), "r2": json.dumps(second), "r0": "{{steps.x}}"}.items():
+    for name, v in {"c": json.dumps(c), "r": json.dumps(first), "r2": json.dumps(second), "r0": json.dumps(["{}"])}.items():
         (tmp_path / name).write_text(v, encoding="utf-8")
 
     def run(r2):

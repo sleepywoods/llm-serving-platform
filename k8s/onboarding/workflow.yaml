@@ -28,7 +28,7 @@ spec:
       steps:
         - - { name: filter, template: filter }
         - - name: bench
-            template: bench
+            template: bench-or-skip
             arguments:
               parameters:
                 - { name: instance, value: "{{item}}" }
@@ -42,8 +42,8 @@ spec:
               parameters:
                 - { name: candidates, value: "{{steps.filter.outputs.parameters.candidates}}" }
                 - { name: results, value: "{{steps.bench.outputs.parameters.result}}" }
-        - - name: bench2        # 목록이 비면 건너뜀
-            template: bench
+        - - name: bench2        # 추가로 잴 것이 없으면 none만 있음
+            template: bench-or-skip
             arguments:
               parameters:
                 - { name: instance, value: "{{item}}" }
@@ -72,7 +72,7 @@ spec:
             python - <<'PY'
             import json
             d = json.load(open("/tmp/candidates.json", encoding="utf-8"))
-            json.dump(d["candidates"], open("/tmp/instances.json", "w"))
+            json.dump(["none"] + d["candidates"], open("/tmp/instances.json", "w"))   # none: bench-or-skip 참고
             open("/tmp/model", "w").write(d["request"]["model"])
             open("/tmp/max-len", "w").write(str(d["max_model_len"]))
             PY
@@ -86,6 +86,23 @@ spec:
           - { name: instances, valueFrom: { path: /tmp/instances.json } }
           - { name: model, valueFrom: { path: /tmp/model } }
           - { name: max-len, valueFrom: { path: /tmp/max-len } }
+
+    # 목록에 항상 있는 "none"은 아무것도 띄우지 않고 빈 결과로 성공함
+    #   이유: 모든 항목이 실패하거나 목록이 비면 다음 단계가 결과를 참조하지 못해, Argo가 전체 상한(90분)까지 멈추거나 실패로 끝냄
+    - name: bench-or-skip
+      inputs: { parameters: [{ name: instance }, { name: model }, { name: max-len }] }
+      steps:
+        - - name: run
+            template: bench
+            when: "'{{inputs.parameters.instance}}' != 'none'"
+            arguments:
+              parameters:
+                - { name: instance, value: "{{inputs.parameters.instance}}" }
+                - { name: model, value: "{{inputs.parameters.model}}" }
+                - { name: max-len, value: "{{inputs.parameters.max-len}}" }
+      outputs:
+        parameters:
+          - { name: result, valueFrom: { default: "{}", parameter: "{{steps.run.outputs.parameters.result}}" } }
 
     # 후보 1종: vLLM을 데몬으로 띄우고(준비되면 다음으로) 측정. 이 묶음이 끝나면 Argo가 vLLM 파드를 지움
     - name: bench

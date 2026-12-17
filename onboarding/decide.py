@@ -111,26 +111,25 @@ def main():
     p.add_argument("--candidates", required=True)
     p.add_argument("--results", required=True, help="측정 결과 목록 JSON")
     p.add_argument("--catalog", default=str(Path(__file__).resolve().parent / "catalog.json"))
-    p.add_argument("--results-2", help="추가 측정 결과 목록 JSON (없거나 빈 목록이면 무시)")
+    p.add_argument("--results-2", help="추가 측정 결과 목록 JSON ")
     p.add_argument("--followup-only", action="store_true", help="추가로 잴 인스턴스 목록만 followup.json에 씀")
     p.add_argument("--out-dir", required=True)
     a = p.parse_args()
     read = lambda f: json.loads(Path(f).read_text(encoding="utf-8"))  # noqa: E731
     cands, results = read(a.candidates), read(a.results)
-    results = [json.loads(r) if isinstance(r, str) else r for r in results]   # Argo는 문자열 목록으로 모아 줌
+    parse = lambda rs: [x for x in (json.loads(r) if isinstance(r, str) else r for r in rs) if x]  # noqa: E731  Argo는 문자열 목록으로 모아 줌, "{}"는 none의 빈 결과
+    results = parse(results)
     catalog = read(a.catalog)["instances"]
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     if a.followup_only:
         more = followup(cands, decide(cands, results, catalog), catalog)
-        (out / "followup.json").write_text(json.dumps(more), encoding="utf-8")
+        (out / "followup.json").write_text(json.dumps(["none", *more]), encoding="utf-8")
         print("추가 측정:", more or "없음")
         return
     more = followup(cands, decide(cands, results, catalog), catalog)   # 추가 측정이 실패했으면 '측정 실패'로 보고서에 남게
     if a.results_2:
-        text = Path(a.results_2).read_text(encoding="utf-8").strip()
-        second = json.loads(text) if text.startswith("[") else []      # 추가 측정이 없으면 Argo가 값을 채우지 않음
-        results += [json.loads(r) if isinstance(r, str) else r for r in second]
+        results += parse(read(a.results_2))
         cands = {**cands, "candidates": cands["candidates"] + more,
                  "excluded": {k: v for k, v in (cands.get("excluded") or {}).items() if k not in more}}
     d = decide(cands, results, catalog)
