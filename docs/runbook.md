@@ -55,6 +55,19 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 - 조치: `deploy/<모델>.yaml`에서 `replicas: 1`(KEDA 모델은 `paused` 삭제) → 푸시 → 약 6분 뒤 Ready. 반복되면 minReplicaCount 1 또는 라우터 요청 수 기반 깨우기(라우터 지표로 KEDA 트리거) 검토 = E16 "0대 축소 비용 vs 첫 요청 지연"
 - 사례: 2026-12-14 알림 검증 때 sft30m 0대에 1 req/s → 발화 확인 (docs/experiments/7-4/alerts-cost.md)
 
+## LLMCanaryBlocked
+새 버전이 실제 요청에서 오류를 내거나 느려서 라우터가 차단함. 트래픽은 이미 기존 버전으로 가고 있어 급하지 않다. 다만 새 버전의 GPU 요금은 계속 나간다.
+1. 무엇이 나빴는지: `sum by (track, result) (increase(router_canary_requests_total[30m]))` → error면 새 버전 파드 로그, slow면 TTFT·TPOT
+2. 되돌리기: `deploy/router.yaml`의 `canaries` 항목과 `deploy/<이름>-canary.yaml` 삭제 → push
+3. 차단 상태는 라우터 메모리에만 있다. 라우터가 재시작되면 새 버전에 다시 트래픽을 보내 보므로(나쁘면 다시 차단) 2번을 미루지 않는다
+
+**카나리 배포 절차**
+1. `deploy/<이름>-canary.yaml`: 기존 파일을 복사해 바꿀 값만 수정. `autoscaling`은 빼고 `replicas: 1`, `pdb.enabled: false`
+2. `deploy/router.yaml`에 `canaries: { <모델 ID>: { release: <이름>-canary, weight: 5 } }`. 1번과 같은 커밋이어도 됨(새 파드가 Ready가 되기 전에는 전부 기존 버전으로 감)
+3. 충분히 지켜본 뒤 승격: 바꾼 값을 `deploy/<이름>.yaml`에 옮기고 `canaries`와 카나리 파일 삭제
+
+감지 기준: 최근 100건 중 나쁜 응답(오류, TTFT > 500 ms, TPOT > 50 ms)이 3건 이상이고 비율이 기존 버전보다 10%p 넘게 높을 때(최소 10건). **답의 품질(이상한 문장)은 감지하지 못한다.**
+
 ## LLMScrapeTargetDown
 - 의미: serving의 /metrics 수집 실패 2분. KEDA도 같은 지표를 쓰므로 확장이 멈출 수 있음
 - 먼저 볼 것: 파드 상태, NetworkPolicy(monitoring → serving 허용 규칙). 정책 위반은 오류가 아니라 시간 초과로 보임(보안 1차)

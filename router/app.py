@@ -22,6 +22,7 @@ import random
 import re
 import socket
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 import aiohttp
@@ -50,6 +51,12 @@ MAX_INFLIGHT_PER_KEY = int(os.environ.get("ROUTER_MAX_INFLIGHT_PER_KEY", "0"))
 STREAM_READ_TIMEOUT_S = float(os.environ.get("ROUTER_STREAM_READ_TIMEOUT_S", "30"))
 TOTAL_TIMEOUT_S = 300
 
+# 카나리(E19): JSON {"모델 이름": {"addr": "새 버전의 헤드리스 서비스:포트", "weight": 5}}. weight = 새 버전으로 보낼 요청의 %
+CANARY_CONF: dict[str, dict] = json.loads(os.environ.get("ROUTER_CANARIES", "{}"))
+# 응답이 왔어도 이보다 느리면 나쁜 응답으로 셈 (SLO 보통: TTFT 500 ms, TPOT 50 ms). 스트리밍만 잼
+CANARY_TTFT_S = float(os.environ.get("ROUTER_CANARY_TTFT_MS", "500")) / 1000
+CANARY_TPOT_S = float(os.environ.get("ROUTER_CANARY_TPOT_MS", "50")) / 1000
+
 # 분배 방식: least(최소 미처리 요청, 기본) | round_robin(차례대로). round_robin은 E12 비교용
 LB_POLICY = os.environ.get("ROUTER_LB_POLICY", "least")
 
@@ -65,6 +72,9 @@ BACKENDS = Gauge("router_backends", "모델별 Ready 백엔드 수", ["model"])
 REJECTED = Counter("router_rejected_total", "거절한 요청", ["model", "reason"])
 UPSTREAM_ERR = Counter("router_upstream_errors_total", "백엔드 연결 실패·응답 중단", ["model"])
 # 이미 200 헤더를 보낸 뒤 끊긴 응답. 사용자에게는 실패지만 HTTP 코드로는 안 보이므로 따로 셈 (requests_total에는 502로 기록)
+CANARY_REQS = Counter("router_canary_requests_total", "카나리 중인 모델의 버전별 결과", ["model", "track", "result"])
+CANARY_TRIPPED = Gauge("router_canary_tripped", "1 = 새 버전이 나빠서 차단함", ["model"])
+CANARY_BACKENDS = Gauge("router_canary_backends", "새 버전의 Ready 파드 수", ["model"])
 ABORTED = Counter("router_stream_aborted_total", "응답 도중 백엔드가 끊긴 요청", ["model"])
 
 
@@ -94,6 +104,40 @@ class Pool:
         return sum(self.inflight.get(b, 0) for b in self.backends) >= MAX_INFLIGHT_PER_BACKEND * len(self.backends)
 
 
+class Canary:
+    """새 버전에 요청 일부만 보내고, 기존 버전보다 나쁘면 스스로 차단한다.
+
+    /health는 "켜졌는가"만 알려 준다. 켜졌지만 오류를 내거나 느린 버전은 실제 요청을 보내 봐야 드러난다.
+    기존 버전과 비교하는 이유: 트래픽이 몰려 둘 다 느린 것을 새 버전 탓으로 돌리지 않기 위함.
+    차단은 이 라우터 프로세스의 메모리에만 있음 → 라우터가 재시작되면 다시 시험함. Git에서 되돌리는 것은 사람 몫(알림)."""
+    WINDOW, MIN_SAMPLES, MIN_BAD, MARGIN = 100, 10, 3, 0.10
+
+    def __init__(self, model: str, pool: Pool, weight: float):
+        self.model, self.pool, self.weight, self.tripped = model, pool, weight, False
+        self.recent = {t: deque(maxlen=self.WINDOW) for t in ("stable", "canary")}   # True = 나쁨
+        CANARY_TRIPPED.labels(model).set(0)
+
+    def choose(self) -> bool:
+        return not self.tripped and bool(self.pool.backends) and not self.pool.capacity_full() \
+            and random.random() * 100 < self.weight
+
+    def bad_rate(self, track: str) -> float:
+        r = self.recent[track]
+        return sum(r) / len(r) if r else 0.0
+
+    def record(self, track: str, result: str) -> None:
+        """result: ok | error | slow"""
+        CANARY_REQS.labels(self.model, track, result).inc()
+        self.recent[track].append(result != "ok")
+        mine = self.recent["canary"]
+        if track == "canary" and not self.tripped and len(mine) >= self.MIN_SAMPLES and sum(mine) >= self.MIN_BAD \
+                and self.bad_rate("canary") > self.bad_rate("stable") + self.MARGIN:
+            self.tripped = True
+            CANARY_TRIPPED.labels(self.model).set(1)
+            log.error("canary blocked: model=%s bad %d/%d, stable %.0f%%", self.model, sum(mine), len(mine),
+                      100 * self.bad_rate("stable"))
+
+
 class TokenBucket:
     def __init__(self, rate: float, burst: float):
         self.rate, self.burst = rate, burst
@@ -113,6 +157,12 @@ POOLS: dict[str, Pool] = {}
 for name, addr in MODELS.items():
     h, p = addr.rsplit(":", 1)
     POOLS[name] = Pool(h, int(p))
+CANARIES: dict[str, Canary] = {}
+for name, c in CANARY_CONF.items():
+    if name not in POOLS or not 0 <= c["weight"] <= 100:   # 잘못된 설정으로 조용히 뜨지 않게 시작을 막음
+        raise ValueError(f"bad canary config: {name}")
+    h, p = c["addr"].rsplit(":", 1)
+    CANARIES[name] = Canary(name, Pool(h, int(p)), c["weight"])
 BUCKETS: dict[str, TokenBucket] = {}
 
 
@@ -181,14 +231,15 @@ async def resolve_loop() -> None:
     """헤드리스 Service DNS를 주기적으로 다시 풀어 Ready 파드 목록을 갱신."""
     loop = asyncio.get_running_loop()
     while True:
-        for name, pool in POOLS.items():
+        targets = [(n, p, BACKENDS) for n, p in POOLS.items()] + [(n, c.pool, CANARY_BACKENDS) for n, c in CANARIES.items()]
+        for name, pool, gauge in targets:
             try:
                 infos = await loop.getaddrinfo(pool.host, pool.port, type=socket.SOCK_STREAM)
                 ips = sorted({i[4][0] for i in infos})
             except socket.gaierror:
                 ips = []   # 파드 0개면 NXDOMAIN
             pool.backends = [f"{ip}:{pool.port}" for ip in ips]
-            BACKENDS.labels(name).set(len(ips))
+            gauge.labels(name).set(len(ips))
         await asyncio.sleep(RESOLVE_INTERVAL_S)
 
 
@@ -340,7 +391,28 @@ async def proxy(request: Request):
         REQS.labels(model, str(code)).inc()
         return JSONResponse({"error": msg}, status_code=code)
 
+    canary = CANARIES.get(model)
+    to_canary = canary is not None and canary.choose()
+    canary_failed = False   # 새 버전이 실패해 기존 버전으로 다시 보낸 요청인가
     while True:
+        if to_canary:
+            backend = canary.pool.pick()
+            lease = Lease(canary.pool, model, backend, key.name)
+            try:
+                upstream = await CLIENT.post(f"http://{backend}{path}", json=body, timeout=timeout)
+                if upstream.status < 400:
+                    break
+                upstream.close()
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+                UPSTREAM_ERR.labels(model).inc()
+            except BaseException:
+                lease.release()
+                raise
+            # 아직 사용자에게 보낸 것이 없으므로 기존 버전으로 다시 보냄 → 사용자는 실패를 겪지 않음
+            # 4xx도 다시 보냄: 새 버전의 설정 오류(예: 최대 길이)인지 요청이 잘못된 것인지는 기존 버전의 답을 봐야 앎
+            lease.release()
+            to_canary, canary_failed = False, True
+            continue
         backend = pool.pick(tried)
         if backend is None:
             return fail(502, "all backends failed")
@@ -362,16 +434,38 @@ async def proxy(request: Request):
             lease.release()
             raise
 
+    if canary_failed and upstream.status < 400:   # 기존 버전은 처리함 = 새 버전의 문제
+        canary.record("canary", "error")
+    first_at = last_at = 0.0
+    events = 0
+
+    def judge() -> None:
+        """카나리 중이면 이 응답이 좋았는지 버전별로 기록"""
+        if canary is None or outcome == "499" or (outcome[0] == "4"):   # 사용자가 끊음·잘못된 요청은 버전 탓이 아님
+            return
+        if outcome[0] == "5":
+            result = "error"
+        elif body.get("stream") and (first_at - t0 > CANARY_TTFT_S and not canary_failed   # 다시 보낸 시간은 빼 줌
+                                     or events > 1 and (last_at - first_at) / (events - 1) > CANARY_TPOT_S):
+            result = "slow"
+        else:
+            result = "ok"
+        canary.record("canary" if to_canary else "stable", result)
+
     outcome = "499"   # 끝까지 못 가고 오류도 아니면 = 사용자가 먼저 끊음
 
     async def relay():
-        nonlocal outcome
+        nonlocal outcome, first_at, last_at, events
         first = True
         try:
             async for chunk in upstream.content.iter_any():   # 도착한 만큼 바로 (토큰 지연을 늘리지 않음)
                 if first:
                     TTFB.labels(model).observe(time.perf_counter() - t0)
                     first = False
+                    first_at = time.perf_counter()
+                if canary is not None:
+                    last_at = time.perf_counter()
+                    events += chunk.count(b"data:")
                 yield chunk
             outcome = str(upstream.status)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
@@ -388,6 +482,7 @@ async def proxy(request: Request):
         else:
             upstream.release()
         lease.release()
+        judge()
         DUR.labels(model).observe(time.perf_counter() - t0)
         REQS.labels(model, outcome).inc()
 

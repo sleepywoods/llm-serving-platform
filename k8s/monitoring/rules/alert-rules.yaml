@@ -53,6 +53,14 @@ spec:
 
     - name: llm-availability
       rules:
+        # 새 버전을 라우터가 이미 차단한 상태 (사용자 영향은 멈춤). Git에서 되돌리는 일이 남음
+        - alert: LLMCanaryBlocked
+          expr: max by (model) (router_canary_tripped) == 1
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model }} 새 버전이 기존 버전보다 나빠서 차단됨"
+            description: "트래픽은 모두 기존 버전으로 감. 원인을 보고 카나리 설정을 Git에서 제거"
+            runbook: "docs/runbook.md#llmcanaryblocked"
         # 라우터가 응답한 요청 중 5xx 비율. 502(백엔드 연결 실패), 503(백엔드 없음) 포함
         - alert: LLMRouterHighErrorRate
           expr: |

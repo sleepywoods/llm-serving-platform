@@ -53,6 +53,10 @@ spec:
           env:
             - name: ROUTER_MODELS
               value: {{ include "router.models" . | quote }}
+            {{- if .Values.canaries }}
+            - name: ROUTER_CANARIES
+              value: {{ include "router.canaries" . | quote }}
+            {{- end }}
             - { name: ROUTER_API_KEYS_FILE, value: /etc/router/api-keys }
             - { name: ROUTER_RESOLVE_INTERVAL_S, value: {{ .Values.resolveIntervalSeconds | quote }} }
             - { name: ROUTER_MAX_INFLIGHT_PER_BACKEND, value: {{ .Values.maxInflightPerBackend | quote }} }

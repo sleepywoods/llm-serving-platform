@@ -38,6 +38,31 @@ async def fake_completions(body: dict):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+def fake_version(mode: str) -> int:
+    """카나리 시험용 새 버전. health는 정상이지만: ok=정상, e400=요청을 거절(최대 길이 설정 오류 등), e500=오류, slow=첫 토큰이 늦음,
+    stutter=토큰 사이가 늦음"""
+    from fastapi.responses import JSONResponse
+    v = FastAPI()
+
+    @v.post("/v1/completions")
+    async def completions(body: dict):
+        if mode[0] == "e":
+            return JSONResponse({"error": "bad"}, status_code=int(mode[1:]))
+
+        async def gen():
+            await asyncio.sleep(0.15 if mode == "slow" else 0)
+            for _ in range(3):
+                yield 'data: {"v": "new"}\n\n'
+                await asyncio.sleep(0.1 if mode == "stutter" else 0.001)
+        return StreamingResponse(gen(), media_type="text/event-stream")
+    port = free_port()
+    serve(v, port)
+    return port
+
+
+CANARY_MODES = ["ok", "e400", "e500", "slow", "stutter"]
+
+
 def serve(app, port):
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
@@ -91,7 +116,12 @@ def router_url(tmp_path_factory):
     os.environ.update({
         # m0: 해석되지 않는 주소 = 0대로 줄인 모델(헤드리스 Service DNS가 NXDOMAIN)
         "ROUTER_MODELS": json.dumps({"m1": f"127.0.0.1:{up}", "m0": "scaled-to-zero.invalid:8000",
-                                     "bad": f"127.0.0.1:{serve_bad()}"}),
+                                     "bad": f"127.0.0.1:{serve_bad()}",
+                                     **{f"c-{m}": f"127.0.0.1:{up}" for m in [*CANARY_MODES, "split", "down"]}}),
+        "ROUTER_CANARIES": json.dumps({**{f"c-{m}": {"addr": f"127.0.0.1:{fake_version(m)}", "weight": 100} for m in CANARY_MODES},
+                                       "c-split": {"addr": f"127.0.0.1:{fake_version('ok')}", "weight": 20},
+                                       "c-down": {"addr": "no-canary.invalid:8000", "weight": 100}}),
+        "ROUTER_CANARY_TTFT_MS": "100", "ROUTER_CANARY_TPOT_MS": "50",
         "ROUTER_STREAM_READ_TIMEOUT_S": "1",
         "ROUTER_API_KEYS_FILE": str(keys),
         "ROUTER_RESOLVE_INTERVAL_S": "0.2",
@@ -159,7 +189,7 @@ def test_health_per_model(router_url):
     """0대 모델(m0)이 있어도 다른 모델과 라우터 전체는 healthy. 0대 모델만 503."""
     url, _ = router_url
     r = httpx.get(f"{url}/health")
-    assert r.status_code == 200 and r.json()["models"] == {"m1": True, "m0": False, "bad": True}
+    assert r.status_code == 200 and {k: v for k, v in r.json()["models"].items() if k[:2] != "c-"} == {"m1": True, "m0": False, "bad": True}
     assert httpx.get(f"{url}/health", params={"model": "m1"}).status_code == 200
     assert httpx.get(f"{url}/health", params={"model": "m0"}).status_code == 503
     assert httpx.get(f"{url}/health", params={"model": "nope"}).status_code == 404
@@ -252,3 +282,68 @@ def test_key_cap_is_per_key(router_url):
     time.sleep(0.3)
     assert mod.KEY_USE[("heavy", "m1")] == 0
     assert 'reason="key_overload"} 2.0' in httpx.get(f"{url}/metrics").text
+
+
+def _canary_calls(url, mod, model, n, **extra):
+    mod.BUCKETS.clear()
+    out = []
+    with httpx.Client(headers=H, timeout=10) as c:
+        for _ in range(n):
+            mod.BUCKETS.clear()
+            r = c.post(f"{url}/v1/completions", json={"model": model, "max_tokens": 3, "stream": True, **extra})
+            out.append((r.status_code, '"v": "new"' in r.text))
+    time.sleep(0.2)
+    return out
+
+
+def test_canary_good_version_keeps_traffic(router_url):
+    url, mod = router_url
+    assert _canary_calls(url, mod, "c-ok", 20) == [(200, True)] * 20
+    assert not mod.CANARIES["c-ok"].tripped
+
+
+@pytest.mark.parametrize("mode", ["e400", "e500"])
+def test_canary_errors_hidden_then_blocked(router_url, mode):
+    """오류를 내는 새 버전: 사용자는 전부 기존 버전의 정상 응답을 받고, 10개째에 차단"""
+    url, mod = router_url
+    assert _canary_calls(url, mod, f"c-{mode}", 20) == [(200, False)] * 20
+    c = mod.CANARIES[f"c-{mode}"]
+    assert c.tripped and len(c.recent["canary"]) == 10
+    assert sum(c.pool.inflight.values()) == 0
+    assert f'router_canary_tripped{{model="c-{mode}"}} 1.0' in httpx.get(f"{url}/metrics").text
+
+
+@pytest.mark.parametrize("mode", ["slow", "stutter"])
+def test_canary_slow_is_blocked(router_url, mode):
+    url, mod = router_url
+    got = _canary_calls(url, mod, f"c-{mode}", 15)
+    assert got == [(200, True)] * 10 + [(200, False)] * 5
+
+
+def test_canary_weight_and_missing_pods(router_url):
+    url, mod = router_url
+    new = sum(n for _, n in _canary_calls(url, mod, "c-split", 200))
+    assert 20 <= new <= 62   # 기대 40, 표준편차 5.7
+    assert _canary_calls(url, mod, "c-down", 5) == [(200, False)] * 5   # 새 버전 파드가 없으면 전부 기존으로
+
+
+def test_canary_not_blamed_for_shared_problems(router_url):
+    """기존 버전도 똑같이 나쁘면 차단하지 않음"""
+    _, mod = router_url
+    c = mod.Canary("shared", mod.Pool("x", 1), 10)
+    for i in range(100):
+        c.record("stable", "slow" if i % 2 else "ok")
+        c.record("canary", "slow" if i % 2 else "ok")
+    assert not c.tripped
+
+
+def test_bad_request_is_not_canary_fault(router_url, monkeypatch):
+    """두 버전 모두 거절하는 요청은 사용자의 잘못 → 새 버전의 실패로 세지 않음"""
+    url, mod = router_url
+    c = mod.CANARIES["c-e400"]
+    c.tripped = False
+    c.recent["canary"].clear()
+    monkeypatch.setattr(mod.POOLS["c-e400"], "port", c.pool.port)   # 기존 버전도 같은 가짜 서버(400)를 보게
+    time.sleep(0.5)   # 주소 갱신 주기 0.2초
+    assert _canary_calls(url, mod, "c-e400", 12) == [(400, False)] * 12
+    assert len(c.recent["canary"]) == 0 and not c.tripped

@@ -34,9 +34,10 @@ spec:
     - type: prometheus
       metadata:
         serverAddress: {{ $a.prometheus }}
+        # pod 조건: 카나리(<이름>-canary)는 model_name이 같음 → 새 버전의 대기열 때문에 기존 버전이 늘어나지 않게 (E19)
         query: |
-          sum(vllm:num_requests_running{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}"})
-          + sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}"})
+          sum(vllm:num_requests_running{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}", pod=~"{{ .Release.Name }}-[a-z0-9]+-[a-z0-9]{5}"})
+          + sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}", model_name="{{ .Values.model.id }}", pod=~"{{ .Release.Name }}-[a-z0-9]+-[a-z0-9]{5}"})
         threshold: {{ $a.threshold | quote }}
         ignoreNullValues: "false"   # 지표가 비면 0으로 보지 않고 현재 대수 유지
 {{- end }}

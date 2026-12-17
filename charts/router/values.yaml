@@ -7,6 +7,10 @@ replicas: 1         # 2 이상이면 라우터끼리 진행 중 요청 수를 �
 # 모델 이름 → 모델 릴리스 이름. 새 모델을 추가할 때 여기에도 한 줄 (공개할 모델을 사람이 정하는 지점)
 models: {}
 
+# 카나리(E19): 새 버전에 요청 일부만. 예) Qwen/Qwen2.5-0.5B: { release: qwen25-05b-canary, weight: 5 }   (weight = %)
+#   새 버전이 기존보다 나쁘면(오류·느림) 라우터가 스스로 차단하고 알림. 절차는 docs/runbook.md#llmcanaryblocked
+canaries: {}
+
 resolveIntervalSeconds: 5
 
 # 동시 요청 상한 (0 = 끔). 라우터 파드마다 따로 세므로 replicas로 나눈 값을 넣어야 함

@@ -52,9 +52,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, sys, yaml
-          models = yaml.safe_load(open("deploy/router.yaml", encoding="utf-8"))["models"]
+          router = yaml.safe_load(open("deploy/router.yaml", encoding="utf-8"))
+          models = list(router["models"].items()) + [(m, c["release"]) for m, c in (router.get("canaries") or {}).items()]
           bad = []
-          for model_id, release in models.items():
+          for model_id, release in models:
               f = pathlib.Path(f"deploy/{release}.yaml")
               if not f.exists():
                   bad.append(f"{model_id}: {f} 없음")

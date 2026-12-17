@@ -17,6 +17,7 @@
       "additionalProperties": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" }
     },
     "resolveIntervalSeconds": { "type": "integer", "minimum": 1 },
+    "canaries": { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["release", "weight"], "properties": { "release": { "type": "string", "pattern": "^[a-z0-9-]+$" }, "weight": { "type": "number", "minimum": 0, "maximum": 50 } } } },
     "maxInflightPerBackend": { "type": "integer", "minimum": 0 },
     "maxInflightPerKey": { "type": "integer", "minimum": 0 },
     "ingress": {
