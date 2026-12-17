@@ -3,7 +3,7 @@
 직접 학습한 언어 모델을 AWS에 실제 서비스처럼 배포하고 운영하는 플랫폼입니다.
 새 모델의 요청 파일을 넣으면 **GPU 후보를 실제로 부하 테스트해 응답 속도 기준을 지키는 가장 싼 서버를 고르고**, 승인을 받아 쿠버네티스에 배포합니다.
 
-개인 프로젝트이며 2026년 12월에 구축하고 측정했습니다. 비용 때문에 클러스터는 실험할 때만 켜며, 지금은 내려가 있습니다.
+개인 프로젝트이며 2026년 12월에 구축하고 측정했습니다. 비용 때문에 클러스터는 실험할 때만 켜며, 지금은 내려가 있습니다. 전체 비용은 약 $68였습니다([비용 보고서](docs/cost/README.md)).
 
 ![플랫폼 구조](docs/architecture/overview.svg)
 
@@ -84,6 +84,7 @@
 | [`k8s/`](k8s) | Karpenter, KEDA, Argo CD, 모니터링 설정과 실험 스크립트 |
 | [`docs/experiments/`](docs/experiments) | 실험 보고서 |
 | [`docs/adr/`](docs/adr) | 주요 결정과 이유 (ADR) |
+| [`docs/cost/`](docs/cost) | 비용 보고서: 실제 지출, 아낀 방법, 상시 운영 비용 |
 | [`docs/runbook.md`](docs/runbook.md) | 알림별 대응 절차 |
 
 **사용 기술:** vLLM, Kubernetes(EKS), Karpenter, KEDA, Argo CD, Argo Workflows, Prometheus, Grafana, Terraform, Helm, GitHub Actions, FastAPI
