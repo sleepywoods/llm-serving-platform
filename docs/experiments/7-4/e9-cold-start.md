@@ -55,6 +55,8 @@ KEDA 첫 확장(keda-first-scaleout.md): 확장 판단 15 s, 새 파드 Ready 7�
 예상 운영 답: 평소는 최소 1대(warm)로 SLO 유지 + 급증 시 확장 노드는 스냅샷으로 빠르게.
 
 ## 2단계 결과: 이미지 사전 적재 (2026-12-14, g5.xlarge, gpt2-xl, vLLM 스트리머)
+![방식별 준비 시간](../../charts/cold-start.png)
+
 구성: `k8s/karpenter/gpu-ebs-cache.yaml` (두 번째 EBS `/dev/xvdb` 80 GiB gp3를 사용자 스크립트로 `/var/lib/containerd`에 마운트, nodeadm-run이 containerd를 시작하기 전).
 스냅샷: 빈 볼륨 노드에 이미지를 받은 뒤 kubelet·containerd 정지 → `fsfreeze` → `create-snapshot` (`k8s/tools/e9-build-image-snapshot.sh`). 37.4 GB, **생성 34분**.
 측정: `k8s/test/e9-cold-start-run.sh` (GPU 노드 0대 → `replicas 1` → Ready), 원본 `results/e9/`.
