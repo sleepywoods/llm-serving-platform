@@ -32,6 +32,8 @@ COPY onboarding/measure.py onboarding/decide.py onboarding/catalog.json onboardi
 # root가 아닌 사용자로 실행. 결과 디렉터리는 이 사용자가 쓸 수 있게 미리 만든다
 RUN useradd --create-home --uid 10001 bench \
     && mkdir -p /app/results/raw && chown -R bench:bench /app/results
+# perl 제거: 실행할 때 쓰지 않는데 수정판이 없는 CRITICAL(CVE-2026-151128·151129)이 나옴. 이 뒤로는 apt를 쓸 수 없음
+RUN dpkg --purge --force-remove-essential --force-depends perl-base && ! command -v perl
 USER bench
 
 # vllm_sweep.py가 조건마다 vllm_client.py를 별도 프로세스로 실행한다 (같은 loadtest/ 안에서 찾음)

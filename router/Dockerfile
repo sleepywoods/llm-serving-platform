@@ -8,6 +8,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py .
 ARG ROUTER_VERSION=dev
 ENV ROUTER_VERSION=${ROUTER_VERSION} PYTHONUNBUFFERED=1
+# perl 제거: 실행할 때 쓰지 않는데 수정판이 없는 CRITICAL(CVE-2026-151128·151129)이 나옴. 이 뒤로는 apt를 쓸 수 없음
+RUN dpkg --purge --force-remove-essential --force-depends perl-base && ! command -v perl
 USER 10001
 EXPOSE 8080
 # 워커 1개: 진행 중 요청 수(least outstanding)를 프로세스 메모리에 세므로, 워커가 여럿이면 서로 모름
