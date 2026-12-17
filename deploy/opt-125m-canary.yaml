@@ -3,7 +3,7 @@ model:
   id: facebook/opt-125m
 instanceType: g4dn.xlarge
 vllm:
-  maxModelLen: 1024
+  maxModelLen: 64      # 일부러 잘못된 값 (E19)
   maxNumSeqs: 128
 autoscaling:
   enabled: false
