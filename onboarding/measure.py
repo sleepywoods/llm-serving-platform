@@ -35,6 +35,8 @@ def summarize(record):
     s, reqs = record["summary"], record["requests"]
     row = {"n": s["load"], "requests": len(reqs), "errors": s["errors"], "req_s": round(s["req_s"], 3),
            "tok_s": round(s["tok_s"], 1), "client_cpu_pct": round(s.get("client_cpu_pct") or 0, 1)}
+    if s["errors"]:
+        row["error_reasons"] = [str(x)[:200] for x in s.get("error_reasons", [])[:3]]   # 파드 로그는 성공하면 지워짐
     if reqs:
         row["ttft_p95"] = round(pct([r["ttft_ms"] for r in reqs], 0.95), 1)
         row["tpot_p95"] = round(pct([r["tpot_ms"] for r in reqs], 0.95), 2)
