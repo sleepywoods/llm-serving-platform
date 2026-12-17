@@ -72,6 +72,8 @@
 - **상위 3개면 충분할 것이다.** gpt2-xl에서 후보에 없던 g6e가 8% 더 싼 것으로 계산됐습니다. 측정 오차로 순위가 바뀔 수 있는 차이지만, 예측 순위만으로는 1등을 놓칠 수 있다는 뜻이어서 1대 가격이 현재 최저 비용보다 싼 후보는 추가로 측정하게 바꿨습니다. ([E17](docs/experiments/7-5/e17-filter.md))
 - **모델을 S3에 두면 빨리 켜질 것이다.** 병목이 네트워크가 아니라 디스크 쓰기여서 빨라지지 않았습니다. 디스크를 거치지 않고 GPU로 바로 올리자 재시작이 125초에서 81초로 줄었습니다. ([S3 저장소](docs/experiments/7-4/s3-model-store.md))
 
+전체 회고는 [프로젝트 회고](docs/retrospective.md)에, 실제로 겪은 문제는 장애 회고 2건([배포 중단](docs/postmortems/2026-12-17-release-blocked.md), [라우터 결함](docs/postmortems/2026-12-15-router-dead-node.md))에 정리했습니다.
+
 ## 저장소 구성
 
 | 경로 | 내용 |
@@ -85,6 +87,7 @@
 | [`docs/experiments/`](docs/experiments) | 실험 보고서 |
 | [`docs/adr/`](docs/adr) | 주요 결정과 이유 (ADR) |
 | [`docs/cost/`](docs/cost) | 비용 보고서: 실제 지출, 아낀 방법, 상시 운영 비용 |
+| [`docs/postmortems/`](docs/postmortems) | 장애 회고 |
 | [`docs/runbook.md`](docs/runbook.md) | 알림별 대응 절차 |
 
 **사용 기술:** vLLM, Kubernetes(EKS), Karpenter, KEDA, Argo CD, Argo Workflows, Prometheus, Grafana, Terraform, Helm, GitHub Actions, FastAPI
