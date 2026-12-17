@@ -6,7 +6,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from candidates import select  # noqa: E402
-from decide import decide, report_md, values_yaml  # noqa: E402
+from decide import decide, followup, report_md, values_yaml  # noqa: E402
 from measure import meets_slo, sweep  # noqa: E402
 
 CATALOG = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))["instances"]
@@ -154,3 +154,30 @@ def test_unicode_line_separators_do_not_split_events():
     async def run():
         return [x async for x in ns["sse_lines"](Resp())]
     assert asyncio.run(run()) == ['data: {"t": "a\u2028b\x85c"}', "", "data: [DONE]"]
+
+
+def test_followup_only_when_it_could_win():
+    c = {**cands(["g4dn.xlarge", "g5.xlarge"]), "ranked_out": ["g6e.xlarge"]}
+    one = [{"instance": "g4dn.xlarge", "rows": [row(128, 42)]}]                  # g4dn 1대 $0.526 < g6e 1대
+    two = [{"instance": "g5.xlarge", "rows": [row(128, 25.6)]}]                  # g5 2대 $2.012 > g6e 1대 $1.861 (gpt2-xl 실제 값)
+    none = [{"instance": "g5.xlarge", "rows": [row(1, 1, tpot=99)]}]
+    assert followup(c, decide(c, one, CATALOG), CATALOG) == []
+    assert followup(c, decide(c, two, CATALOG), CATALOG) == followup(c, decide(c, none, CATALOG), CATALOG) == ["g6e.xlarge"]
+
+
+def test_second_round_results_are_merged(tmp_path, monkeypatch):
+    import decide as mod
+    c = {**cands(["g5.xlarge"]), "ranked_out": ["g6e.xlarge"], "excluded": {"g6e.xlarge": "4위"}}
+    first = [json.dumps({"instance": "g5.xlarge", "rows": [row(128, 25.6)]})]
+    second = [json.dumps({"instance": "g6e.xlarge", "rows": [row(128, 49)]})]
+    for name, v in {"c": json.dumps(c), "r": json.dumps(first), "r2": json.dumps(second), "r0": "{{steps.x}}"}.items():
+        (tmp_path / name).write_text(v, encoding="utf-8")
+
+    def run(r2):
+        monkeypatch.setattr(sys, "argv", ["x", "--candidates", f"{tmp_path}/c", "--results", f"{tmp_path}/r",
+                                          "--results-2", f"{tmp_path}/{r2}", "--out-dir", f"{tmp_path}/o"])
+        mod.main()
+        return json.loads((tmp_path / "o" / "decision.json").read_text(encoding="utf-8"))
+    assert run("r2")["winner"] == "g6e.xlarge"
+    d = run("r0")   # 추가 측정이 실패한 경우: 1차 결과로 결정하되 못 잰 것을 기록
+    assert d["winner"] == "g5.xlarge" and d["unmeasured"] == ["g6e.xlarge"]

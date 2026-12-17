@@ -1,4 +1,5 @@
-# 온보딩 파이프라인: ① 후보 선정(CloudGPUFit) → ② 후보마다 [임시 GPU에 vLLM → 측정] 동시에 → ③ 결정
+# 온보딩 파이프라인: ① 후보 선정(CloudGPUFit) → ② 후보마다 [임시 GPU에 vLLM → 측정] 동시에
+#   → ③ 뺀 후보 중 이길 가능성이 남은 것만 추가 측정 (E17) → ④ 결정
 #   실행: onboarding/run.sh <요청 파일>
 #   GPU 노드는 vLLM 파드가 뜨면 Karpenter가 만들고, 측정이 끝나 파드가 사라지면 2분 뒤 지움 → 정리 단계가 따로 없음
 #   단계 사이 값은 파일 저장소(S3) 없이 출력 파라미터로 전달 (조건별 요약만이라 작음)
@@ -35,12 +36,28 @@ spec:
                 - { name: max-len, value: "{{steps.filter.outputs.parameters.max-len}}" }
             withParam: "{{steps.filter.outputs.parameters.instances}}"
             continueOn: { failed: true, error: true }   # 한 종류가 실패(용량 부족 등)해도 나머지로 결정
+        - - name: followup
+            template: followup
+            arguments:
+              parameters:
+                - { name: candidates, value: "{{steps.filter.outputs.parameters.candidates}}" }
+                - { name: results, value: "{{steps.bench.outputs.parameters.result}}" }
+        - - name: bench2        # 목록이 비면 건너뜀
+            template: bench
+            arguments:
+              parameters:
+                - { name: instance, value: "{{item}}" }
+                - { name: model, value: "{{steps.filter.outputs.parameters.model}}" }
+                - { name: max-len, value: "{{steps.filter.outputs.parameters.max-len}}" }
+            withParam: "{{steps.followup.outputs.parameters.instances}}"
+            continueOn: { failed: true, error: true }
         - - name: decide
             template: decide
             arguments:
               parameters:
                 - { name: candidates, value: "{{steps.filter.outputs.parameters.candidates}}" }
                 - { name: results, value: "{{steps.bench.outputs.parameters.result}}" }
+                - { name: results-2, value: "{{steps.bench2.outputs.parameters.result}}" }
 
     - name: filter
       nodeSelector: { karpenter.sh/nodepool: bench-cpu }
@@ -135,7 +152,7 @@ spec:
         resources: { requests: { cpu: "3", memory: 1Gi }, limits: { memory: 4Gi } }   # 노드 하나에 클라이언트 하나
       outputs: { parameters: [{ name: result, valueFrom: { path: /tmp/result.json } }] }
 
-    - name: decide
+    - name: followup
       inputs: { parameters: [{ name: candidates }, { name: results }] }
       nodeSelector: { karpenter.sh/nodepool: bench-cpu }
       tolerations: *bench
@@ -146,11 +163,32 @@ spec:
           - |
             set -e
             printf '%s' "$CANDIDATES" > /tmp/c.json; printf '%s' "$RESULTS" > /tmp/r.json
-            python onboarding/decide.py --candidates /tmp/c.json --results /tmp/r.json --out-dir /tmp/out
+            python onboarding/decide.py --candidates /tmp/c.json --results /tmp/r.json --out-dir /tmp/out --followup-only
+        env:
+          - { name: CANDIDATES, value: "{{inputs.parameters.candidates}}" }
+          - { name: RESULTS, value: "{{inputs.parameters.results}}" }
+        resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+      outputs:
+        parameters: [{ name: instances, valueFrom: { path: /tmp/out/followup.json } }]
+
+    - name: decide
+      inputs: { parameters: [{ name: candidates }, { name: results }, { name: results-2 }] }
+      nodeSelector: { karpenter.sh/nodepool: bench-cpu }
+      tolerations: *bench
+      container:
+        image: "{{workflow.parameters.client-image}}"
+        command: [sh, -c]
+        args:
+          - |
+            set -e
+            printf '%s' "$CANDIDATES" > /tmp/c.json; printf '%s' "$RESULTS" > /tmp/r.json
+            printf '%s' "$RESULTS_2" > /tmp/r2.json
+            python onboarding/decide.py --candidates /tmp/c.json --results /tmp/r.json --results-2 /tmp/r2.json --out-dir /tmp/out
             touch /tmp/out/values.yaml    # 배포하지 않기로 하면 빈 파일
         env:
           - { name: CANDIDATES, value: "{{inputs.parameters.candidates}}" }
           - { name: RESULTS, value: "{{inputs.parameters.results}}" }
+          - { name: RESULTS_2, value: "{{inputs.parameters.results-2}}" }
         resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
       outputs:
         parameters:

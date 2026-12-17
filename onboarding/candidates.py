@@ -160,6 +160,7 @@ def select(request, info, config, catalog, archs, predictor, top_k=3, use_filter
             keep, drop = rank_by_cost(preds, catalog, top_k)
             for n in drop:
                 excluded[n] = f"CloudGPUFit 예측 비용 {len(keep) + drop.index(n) + 1}위 (top-{top_k} 밖)"
+            result["ranked_out"] = drop   # 못 쓰는 것이 아니라 순위로 미룬 것 → 결정 단계가 필요하면 추가로 잼 (decide.followup)
             result.update(candidates=keep, prediction_ms={k: round(v, 1) for k, v in preds.items()},
                           filter=f"CloudGPUFit 예측 비용 top-{top_k}")
     return result
