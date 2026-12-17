@@ -212,7 +212,7 @@ E15: 급증 시 SLO 위반 7분, 사용자 실패 0. 오타 배포로 요청 1,1
 라우터 이미지에 OS 보안 업데이트 추가: HIGH 16 → 5
 7-5 온보딩 파이프라인 1~3 (2026-12-16): 요청 파일 → 후보(CloudGPUFit top-3) → 임시 GPU에서 동시 측정(Argo Workflows) → 결정 → PR → Argo CD 배포 → 라우터 등록 PR. 상세: docs/experiments/7-5/onboarding-pipeline.md
 결과: Qwen2.5-0.5B(20 req/s)는 g4dn 1대 $0.526/h(16분, $0.69), 배포 뒤 처리량이 측정과 같음(23.48 vs 23.47 req/s). Qwen2.5-7B(5 req/s)는 g6e 1대 $1.861/h(20분, 서버 $1.11 + NAT 약 $2 추정), 배포는 안 함
-배운 점: 7B는 L4가 N=1에서도 TPOT 56 ms로 탈락. 가중치 ÷ 메모리 대역폭(50.8 ms)만 계산해도 미리 뺄 수 있었음. 작은 모델은 가장 싼 GPU, 큰 모델은 가장 비싼 GPU가 비용 1등
+배운 점: 7B는 L4가 N=1에서도 TPOT 56 ms로 탈락. (정정 2026-12-17: "가중치 ÷ 대역폭 50.8 ms만으로 뺄 수 있다"는 틀림. 입력 임베딩을 빼면 47.1 ms, 실측 효율을 반영한 90% 기준으로 52.4 ms.) 작은 모델은 가장 싼 GPU, 큰 모델은 가장 비싼 GPU가 비용 1등
 남은 7-5: E17(필터 효과), E18(리드타임), E19(카나리/롤백). 7단계 이후 계획(g7·g7e 등 인스턴스, SGLang·TensorRT-LLM·Triton)은 stage7_plan.md
 
 7-5 E17~E19 (2026-12-17): 상세: docs/experiments/7-5/{e17-filter,e18-lead-time,e19-canary}.md. 서버 $9.96 + NAT 약 $4
