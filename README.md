@@ -64,6 +64,8 @@
 | 직접 만든 라우터가 **가장 한가한 파드**로 전달 | 길이가 섞인 요청에서 긴 요청의 p95가 차례대로 나눌 때보다 짧음: 17.0초 → 13.2초 ([E12](docs/experiments/7-4/e12-load-balancing.md)) |
 | GPU 1대에 모델 1개 | 함께 쓰면 비용은 34% 줄지만 gpt2-xl의 처리량도 25% 줄어듦 ([E14](docs/experiments/7-4/e14-gpu-sharing.md)) |
 
+검토한 방법과 감수한 점까지 정리한 전체 결정은 [결정 기록(ADR) 9건](docs/adr/README.md)에 있습니다.
+
 ## 예상이 틀렸던 것
 
 - **예측으로 고른 상위 2개면 충분할 것이다.** 예측은 일반 PyTorch 실행을 기준으로 하는데, 서빙 엔진 vLLM에서는 병목이 CPU에서 GPU 메모리로 옮겨 갔습니다. 비용 1등이 상위 2개에 든 것은 12개 조건 중 5개뿐이어서 3개로 늘렸습니다. ([E2](docs/experiments/vllm/summary.md))
@@ -81,6 +83,7 @@
 | [`infra/`](infra) | Terraform (VPC, EKS, IAM, 이미지·모델 저장소) |
 | [`k8s/`](k8s) | Karpenter, KEDA, Argo CD, 모니터링 설정과 실험 스크립트 |
 | [`docs/experiments/`](docs/experiments) | 실험 보고서 |
+| [`docs/adr/`](docs/adr) | 주요 결정과 이유 (ADR) |
 | [`docs/runbook.md`](docs/runbook.md) | 알림별 대응 절차 |
 
 **사용 기술:** vLLM, Kubernetes(EKS), Karpenter, KEDA, Argo CD, Argo Workflows, Prometheus, Grafana, Terraform, Helm, GitHub Actions, FastAPI
