@@ -53,6 +53,18 @@ spec:
 
     - name: llm-availability
       rules:
+        # 400이 대부분이면 사용자 실수가 아니라 모델 설정 문제일 수 있음 (E19: 최대 길이를 잘못 배포해 100% 400, 5xx 알림은 울리지 않음)
+        #   429(과부하)와 인증·모델 이름 오류(model="-")는 제외
+        - alert: LLMHighBadRequestRate
+          expr: |
+            sum by (model) (rate(router_requests_total{code="400"}[2m]))
+            / sum by (model) (rate(router_requests_total[2m])) > 0.3
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.model }} 요청의 {{ $value | humanizePercentage }}가 400으로 거절됨"
+            description: "최근 배포한 값(maxModelLen 등)을 확인. 한 사용자의 잘못된 요청일 수도 있음"
+            runbook: "docs/runbook.md#llmhighbadrequestrate"
         # 새 버전을 라우터가 이미 차단한 상태 (사용자 영향은 멈춤). Git에서 되돌리는 일이 남음
         - alert: LLMCanaryBlocked
           expr: max by (model) (router_canary_tripped) == 1

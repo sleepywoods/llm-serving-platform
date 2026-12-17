@@ -55,6 +55,12 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 - 조치: `deploy/<모델>.yaml`에서 `replicas: 1`(KEDA 모델은 `paused` 삭제) → 푸시 → 약 6분 뒤 Ready. 반복되면 minReplicaCount 1 또는 라우터 요청 수 기반 깨우기(라우터 지표로 KEDA 트리거) 검토 = E16 "0대 축소 비용 vs 첫 요청 지연"
 - 사례: 2026-12-14 알림 검증 때 sft30m 0대에 1 req/s → 발화 확인 (docs/experiments/7-4/alerts-cost.md)
 
+## LLMHighBadRequestRate
+모델이 요청을 400으로 거절함. 파드는 Ready이고 5xx도 없어 다른 알림은 울리지 않는다.
+1. 최근에 배포했는지: `git log -3 -- deploy/`. 배포 직후라면 `maxModelLen`이 줄었는지 보고 `git revert`
+2. 배포가 없었다면 한 사용자의 잘못된 요청일 수 있음: vLLM 로그의 거절 이유 확인
+3. 되돌려도 새 파드가 뜰 때까지 약 10분 걸린다(E19) → 값을 바꾸는 배포는 카나리로
+
 ## LLMCanaryBlocked
 새 버전이 실제 요청에서 오류를 내거나 느려서 라우터가 차단함. 트래픽은 이미 기존 버전으로 가고 있어 급하지 않다. 다만 새 버전의 GPU 요금은 계속 나간다.
 1. 무엇이 나빴는지: `sum by (track, result) (increase(router_canary_requests_total[30m]))` → error면 새 버전 파드 로그, slow면 TTFT·TPOT
