@@ -1,5 +1,5 @@
 {
-  "note": "온디맨드 us-east-1. 가격은 k8s/monitoring/rules/cost-rules.yaml과 같은 값, memory_mib는 7-2에서 nvidia-smi로 잰 값, bandwidth_gb_s는 NVIDIA 공개 사양",
+  "note": "온디맨드 us-east-1. 가격은 k8s/monitoring/rules/cost-rules.yaml과 같은 값, memory_mib는 7-2에서 nvidia-smi로 잰 값, bandwidth_gb_s: L4·L40S는 NVIDIA 공식 사양, T4(자료마다 300 또는 320, 잘못 제외하지 않게 큰 값)·A10G(600)는 공식 문서로 확인하지 못함",
   "instances": {
     "g4dn.xlarge": { "gpu": "T4", "memory_mib": 15360, "bandwidth_gb_s": 320, "usd_per_hour": 0.526 },
     "g6.xlarge": { "gpu": "L4", "memory_mib": 23034, "bandwidth_gb_s": 300, "usd_per_hour": 0.8048 },
