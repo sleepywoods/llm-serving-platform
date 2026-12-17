@@ -8,6 +8,11 @@ on:
   push:
     branches: [main, "onboard/**"]   # onboard/*: 온보딩이 만든 배포 제안 (검사만, 빌드·승격은 main만)
   workflow_dispatch:
+    inputs:
+      fail_for_alert_test:
+        description: "알림 시험: 검사 하나를 일부러 실패시킴 (release는 움직이지 않음)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +40,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.3 }
+      - name: 알림 시험 (수동 실행에서 골랐을 때만 실패)
+        if: inputs.fail_for_alert_test
+        run: exit 1
       - name: 모든 배포 값으로 렌더링
         run: |
           for f in deploy/*.yaml; do
@@ -176,3 +184,32 @@ jobs:
             git push origin HEAD:main   # 그 사이 main이 앞서갔으면 실패 → 다음 실행이 처리
           fi
           git push origin HEAD:refs/heads/release
+
+  # main의 CI가 끝까지 가지 못하면 release가 멈춰 배포도 멈춤 → Slack으로 알림 (2026-12-17: 38분 동안 아무도 몰랐음)
+  #   조건을 "실패"가 아니라 "bump가 성공하지 않음"으로 둠: 앞 작업이 실패하면 bump는 실패가 아니라 건너뜀이 됨. 시간 초과·취소도 포함
+  #   웹훅 URL은 AWS가 아니라 GitHub 비밀 값에서 읽음: AWS 인증이 고장 나서 실패한 경우에도 알릴 수 있어야 함
+  #   알리지 못하는 경우: GitHub Actions 자체가 멈춤, 워크플로 파일 문법 오류
+  notify:
+    needs: [router-tests, charts, terraform, build, bump]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.bump.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Slack으로 알림
+        env:
+          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          NEEDS: ${{ toJSON(needs) }}
+          SUBJECT: ${{ github.event.head_commit.message || '(수동 실행)' }}
+          TEST: ${{ inputs.fail_for_alert_test && '[시험] ' || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::저장소 비밀 값 SLACK_WEBHOOK_URL이 없어 알리지 못함"; exit 1
+          fi
+          # 커밋 메시지는 남이 쓴 글자일 수 있음 → jq로 JSON을 만들고, Slack이 명령으로 읽는 & < > 를 바꿈
+          jq -n --argjson needs "$NEEDS" --arg subject "${SUBJECT%%$'\n'*}" --arg test "$TEST" --arg url "$RUN_URL" --arg sha "${GITHUB_SHA::7}" '
+            def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            ($needs | to_entries | map(select(.value.result == "failure" or .value.result == "cancelled") | .key) | join(", ")) as $bad
+            | {text: ":red_circle: \($test)main CI 실패 → 배포가 멈춤 (release가 움직이지 않음)\n실패한 작업: \(if $bad == "" then "확인 필요" else $bad end)\n커밋: `\($sha)` \($subject | esc)\n<\($url)|실행 기록 보기>"}' \
+            | curl -sS --fail --retry 3 --max-time 20 -H 'Content-Type: application/json' -d @- "$WEBHOOK"

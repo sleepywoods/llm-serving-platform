@@ -102,3 +102,16 @@ kubectl get pods -n serving -o wide; kubectl get nodeclaims
 - 모델마다 PDB(minAvailable 1)가 있어 **파드가 1대뿐이면 drain이 끝나지 않음** (서비스를 지키려고 막는 것이지 고장이 아님)
 - 순서: 2대로 늘림(Git에서 KEDA 모델은 `autoscaling.minReplicas: 2`, 아니면 `replicas: 2`) → 새 파드 Ready 확인 → drain → 원래 값으로
 - 교체용 노드가 필요하므로 GPU 할당량 1대분이 비어 있어야 함 (E11: 없으면 9분 넘게 거절)
+
+## main CI 실패 (Slack, GitHub Actions가 보냄)
+의미: `release`가 움직이지 않음 → 합친 변경이 배포되지 않음. 이미 떠 있는 서비스는 그대로 동작함.
+1. 알림의 "실행 기록 보기"에서 실패한 작업을 확인
+2. 작업별 조치
+   - `router-tests`, `charts`, `terraform`: 방금 올린 변경의 문제. 고치거나 `git revert`
+   - `build`의 취약점 검사: 새로 등록된 취약점일 수 있음. 수정판이 있으면 업데이트, 없고 쓰지 않는 패키지면 제거. 예외 처리는 마지막 수단
+   - `build`의 AWS 인증: OIDC 역할과 신뢰 조건 확인 (`infra/registry/github-actions.tf`)
+   - `bump`: 그 사이 main이 앞서갔으면 다음 실행이 처리함. 다음 실행도 없으면 Actions에서 다시 실행
+3. 확인: main CI 통과 뒤 `git fetch && git log --oneline -1 origin/release`가 기대한 커밋인지
+- PR의 CI는 이미지 검사를 건너뛰므로, PR이 통과여도 main은 실패할 수 있음
+- 시험: Actions → ci → Run workflow에서 "알림 시험"을 켜고 실행
+- 알리지 못하는 경우: GitHub Actions 자체의 장애, 워크플로 파일 문법 오류, 저장소 비밀 값 `SLACK_WEBHOOK_URL`이 없거나 바뀜
