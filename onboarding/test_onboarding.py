@@ -134,3 +134,23 @@ def test_decide_outputs_skips_step_groups():
     nodes = {"g": {"type": "StepGroup", "displayName": "[2]"},
              "d": {"type": "Pod", "templateName": "decide", "outputs": {"parameters": [{"name": "values", "value": "x"}]}}}
     assert decide_outputs(nodes) == {"values": "x"}
+
+
+def test_unicode_line_separators_do_not_split_events():
+    """모델이 U+2028 같은 글자를 만들어도 한 줄로 읽고, 글자가 조각 사이에서 잘려도 복원"""
+    import ast
+    import asyncio
+    src = (HERE.parent / "loadtest" / "vllm_client.py").read_text(encoding="utf-8")   # httpx 없이 이 함수만 꺼내 시험
+    fn = next(n for n in ast.parse(src).body if getattr(n, "name", "") == "sse_lines")
+    ns = {}
+    exec(compile(ast.Module([fn], []), "vllm_client", "exec"), ns)
+    raw = 'data: {"t": "a\u2028b\x85c"}\n\ndata: [DONE]\n'.encode()
+
+    class Resp:
+        async def aiter_bytes(self):
+            for i in range(len(raw)):
+                yield raw[i:i + 1]
+
+    async def run():
+        return [x async for x in ns["sse_lines"](Resp())]
+    assert asyncio.run(run()) == ['data: {"t": "a\u2028b\x85c"}', "", "data: [DONE]"]

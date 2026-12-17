@@ -56,6 +56,18 @@ async def wait_ready(client: httpx.AsyncClient, base: str, model: str | None = N
         await asyncio.sleep(1)
 
 
+async def sse_lines(resp):
+    """응답을 \\n에서만 나눈다. httpx의 aiter_lines()는 U+2028·U+0085 같은 유니코드 줄바꿈에서도 나눠,
+    모델이 그런 글자를 만들면 JSON 한 줄이 잘려 멀쩡한 응답을 실패로 셈 (7-5에서 수천 개 중 1개꼴로 발생)"""
+    buf = b""
+    async for part in resp.aiter_bytes():
+        *lines, buf = (buf + part).split(b"\n")
+        for line in lines:
+            yield line.decode("utf-8")
+    if buf:
+        yield buf.decode("utf-8")
+
+
 async def one_request(client: httpx.AsyncClient, base: str, model: str,
                       prompt: list[int], max_tokens: int) -> dict:
     body = {
@@ -74,7 +86,7 @@ async def one_request(client: httpx.AsyncClient, base: str, model: str,
     t_send = time.perf_counter()
     async with client.stream("POST", f"{base}/v1/completions", json=body) as resp:
         resp.raise_for_status()
-        async for line in resp.aiter_lines():
+        async for line in sse_lines(resp):
             if not line.startswith("data: "):
                 continue                      # SSE의 빈 줄
             data = line[len("data: "):]
