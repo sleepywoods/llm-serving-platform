@@ -3,7 +3,7 @@ model:
   id: facebook/opt-125m
 instanceType: g4dn.xlarge   # SLO를 지키는 가장 싼 조합: 1대, $0.526/h
 vllm:
-  maxModelLen: 64      # 일부러 잘못된 값 (E19, 카나리 없이)
+  maxModelLen: 1024
   maxNumSeqs: 128          # 측정한 N*
 autoscaling:
   enabled: true
