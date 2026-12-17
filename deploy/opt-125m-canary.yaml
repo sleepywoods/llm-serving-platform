@@ -3,8 +3,8 @@ model:
   id: facebook/opt-125m
 instanceType: g4dn.xlarge
 vllm:
-  maxModelLen: 64      # 일부러 잘못된 값 (E19)
-  maxNumSeqs: 128
+  maxModelLen: 1024
+  maxNumSeqs: 1       # 일부러 잘못된 값: 한 번에 1개만 처리 (E19)
 autoscaling:
   enabled: false
 replicas: 1
